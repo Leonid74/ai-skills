@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Тест-векторы строки «Активные задачи проекта» хука post-compact-reminder.sh:
 # режим session-start (события startup и clear) и добавка к режиму compact,
-# проверка формата файлов состояния (список «СТАРТ» и счётчик вопросов) на
-# старте, после правки инструментом (post-edit) и после Bash-вызова (post-bash).
+# проверка формата файлов состояния (список «СТАРТ» и счётчик вопросов) и
+# стопки в верхнем блоке HANDOFF (раздел 15з) на старте, после правки
+# инструментом (post-edit) и после Bash-вызова (post-bash).
 # Каждый вектор строит временные проект и каталог конфигурации Claude Code,
 # кладёт список «СТАРТ» (autopilot-start.md) в память проекта и проверяет
 # вывод и код хука. Векторы post-bash судят время изменения файла (ctime),
@@ -853,6 +854,223 @@ put_list "${_cfg}" "${p}" "${fm}$(task миграция)"$'\n'
 run_hook "${p}" post-bash "$(evb 10)"
 check 'post-bash, свежий список с кириллической темой: пусто' empty
 check 'post-bash, свежий список с кириллической темой: код 0' rc0
+
+# --- 15з. верхний блок HANDOFF: стопка записей — метки времени в начале пункта
+# (≥ 2) и размер блока (> 12288 байт; только на старте и после компакции) ---
+# Фикстуры синтетические: шаблон шага 4 скилла autopilot и снимки в формах,
+# найденных в настоящих HANDOFF (жирная дата, ISO без жирного, время без даты).
+_hwarn='HANDOFF `.dev/HANDOFF-x.md`: верхний блок «ТЕКУЩЕЕ СОСТОЯНИЕ» растёт стопкой записей — '
+_hpost='HANDOFF `.dev/HANDOFF-x.md` после него: верхний блок «ТЕКУЩЕЕ СОСТОЯНИЕ» растёт стопкой записей — '
+_hrule='Верхний блок HANDOFF один: пункты с постоянными метками («Время», «Статус», «Ветка, SHA, PR», «Следующее действие»…), каждая один раз; блок заменяют инструментом Edit целиком, новый пункт или блок над прежним и под ним не вставляют; прежний блок — дословно в `.dev/archive/HANDOFF-<тема>-archive.md`, разделы «Прежнее» рядом с новым не оставляют (шаг 4 скилла `autopilot`).'
+_htail_start='Назови это пользователю; HANDOFF своей задачи приведи к одному блоку при ближайшем сохранении (прежние снимки — дословно в архив), чужой — только по его слову.'
+_htail_compact='Назови это в итоге; HANDOFF своей задачи приведи к одному блоку при ближайшем сохранении (прежние снимки — дословно в архив), чужой без слова пользователя не трогай.'
+_hpost_tail='Внесённое этим вызовом перенеси в сам блок тем же шагом инструментом Edit — пунктом с меткой на место устаревшего; HANDOFF своей задачи приведи к одному блоку (прежние снимки — дословно в архив); переносишь блок по шагам — продолжай, сигнал повторится, пока перенос не закончен; HANDOFF чужой задачи или этот вызов файл не писал — не трогай, назови пользователю.'
+_hst2='пунктов с меткой времени в начале — 2 (порог 2)'
+# Шаблон верхнего блока шага 4: пункты с постоянными метками (дата — после метки).
+_tpl=$'- Время: 2026-11-27T10:50Z, сессия 27182716.\n- Статус: в работе.\n- Ветка, SHA, PR: ветки нет; `main` — `94cf3c9`.\n- Следующее действие: реализация.\n- События: 30.11.2026 08:15 МСК — проверка.\n- PLAN: `.dev/PLAN-x-2026-11-27.md`.'
+# snap <день>: снимок в форме образца 27.11 (новый пункт над прежними).
+snap() { printf -- '- **2026-11-%02d ~10:00 МСК (сессия 4e2fdcc4):** снимок %s.' "$1" "${_mk}"; }
+# put_handoff <файл> <тело блока> [хвост файла]: титул, заголовок блока, тело, хвост.
+put_handoff() {
+  mkdir -p "${1%/*}"
+  printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s\n%s' "$2" "${3-}" >"$1"
+}
+p="$(new_project hstack)"
+_hf="${p}/.dev/HANDOFF-x.md"
+# шаблон и шаблон с одной датированной записью — тишина
+put_handoff "${_hf}" "${_tpl}"
+run_hook "${p}" session-start
+check 'HANDOFF, шаблон шага 4: пусто' empty
+check 'HANDOFF, шаблон шага 4: код 0' rc0
+put_handoff "${_hf}" "$(snap 21)"$'\n'"${_tpl}"
+run_hook "${p}" session-start
+check 'HANDOFF, одна датированная запись: пусто' empty
+# две записи — предупреждение: имя, числа, правило, хвост; текст файла не выводится
+put_handoff "${_hf}" "$(snap 22)"$'\n'"$(snap 21)"$'\n'"${_tpl}"
+run_hook "${p}" session-start
+check 'HANDOFF, две записи: точный текст' is_exact "${_hwarn}${_hst2}."$'\n'"${_hrule} ${_htail_start}"
+check 'HANDOFF, две записи: код 0' rc0
+check 'HANDOFF: текст пунктов не выводится' hasnt "${_mk}"
+put_handoff "${_hf}" "$(for _d in $(seq 1 13); do snap "${_d}"; echo; done)"
+run_hook "${p}" session-start
+check 'HANDOFF, 13 записей: число' has 'пунктов с меткой времени в начале — 13 (порог 2).'
+# формы меток: ISO без жирного, время без даты, жирное время, «~», маркеры * и +
+for _form in '- 2026-11-14T13:02Z: x|- 2026-11-14T12:50Z: y' '- 13:05Z: x|- 9:40 МСК: y' \
+  '- **16:15Z СМЕНА:** x|- **~17:05Z** y' '* 2026-11-01: x|+ 2026-11-02: y'; do
+  put_handoff "${_hf}" "${_form%%|*}"$'\n'"${_form#*|}"$'\n'"${_tpl}"
+  run_hook "${p}" session-start
+  check "HANDOFF, форма «${_form%%|*}»: две метки" has "${_hwarn}${_hst2}."
+done
+# не метки: дата после слова-метки, вложенный пункт, дата дальше начала
+put_handoff "${_hf}" $'- **Время:** 2026-11-01\n- **Время:** 2026-11-02\n  - 2026-11-03: вложенный\n  - 2026-11-04: вложенный\n- PR #22 (2026-11-11): x\n- PR #23 (2026-11-12): y'
+run_hook "${p}" session-start
+check 'HANDOFF, дата после метки, вложенные пункты, PR (дата): пусто' empty
+# размер — в байтах: кириллица 12288 байт (6144 символа) — тихо, 12289 — сигнал
+_cy="$(printf 'й%.0s' $(seq 1 6143))"
+put_handoff "${_hf}" "${_cy}"
+run_hook "${p}" session-start
+check 'HANDOFF, блок ровно 12288 байт: пусто' empty
+put_handoff "${_hf}" "${_cy}a"
+run_hook "${p}" session-start
+check 'HANDOFF, блок 12289 байт кириллицей: точный текст' \
+  is_exact "${_hwarn}блок — 12289 байт, больше порога 12288."$'\n'"${_hrule} ${_htail_start}"
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"$'\n'"${_cy}a"
+run_hook "${p}" session-start
+check 'HANDOFF, оба признака: через «; »' has "${_hwarn}${_hst2}; блок — "
+# блок кончается на следующем заголовке: раздел ниже не считается
+put_handoff "${_hf}" "${_tpl}" $'\n## Решения\n\n'"$(snap 2)"$'\n'"$(snap 1)"$'\n'"${_cy}a"$'\n'
+run_hook "${p}" session-start
+check 'HANDOFF, записи и размер — в разделе после блока: пусто' empty
+# заголовок внутри блока кода блок не обрывает (``` и ~~~)
+for _fc in '```' '~~~'; do
+  put_handoff "${_hf}" "${_fc}"$'\n## не заголовок\n'"${_fc}"$'\n'"$(snap 2)"$'\n'"$(snap 1)"
+  run_hook "${p}" session-start
+  check "HANDOFF, заголовок внутри ${_fc}: записи после него в блоке" has "${_hwarn}${_hst2}."
+done
+# уровень заголовка любой, хвост после слов допустим; блок — первый с этими словами
+for _hd in '# ТЕКУЩЕЕ СОСТОЯНИЕ' '### ТЕКУЩЕЕ СОСТОЯНИЕ' '## ТЕКУЩЕЕ СОСТОЯНИЕ — 2026-11-08T17:35Z (сессия 1ac69f53)'; do
+  printf '%s\n\n%s\n%s\n' "${_hd}" "$(snap 2)" "$(snap 1)" >"${_hf}"
+  run_hook "${p}" session-start
+  check "HANDOFF, заголовок «${_hd}»: сигнал" has "${_hwarn}${_hst2}."
+done
+# не шаблон: строчные слова, нет заголовка блока, нет заголовков вовсе — тишина
+printf '# HANDOFF\n\n## Текущее состояние\n\n%s\n%s\n' "$(snap 2)" "$(snap 1)" >"${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF, «Текущее состояние» строчными: пусто' empty
+printf '# HANDOFF\n\n%s\n%s\n' "$(snap 2)" "$(snap 1)" >"${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF без заголовка блока: пусто' empty
+# CRLF: «\r» в конце строки — не часть строки
+put_handoff "${_hf}" "$(snap 2)"$'\r\n'"$(snap 1)"$'\r'
+run_hook "${p}" session-start
+check 'HANDOFF с CRLF: две записи' has "${_hwarn}${_hst2}."
+# файл больше 64 КБ, блок до конца прочитанного — «не меньше»
+put_handoff "${_hf}" "$(printf 'x%.0s' $(seq 1 70000))"
+run_hook "${p}" session-start
+check 'HANDOFF > 64 КБ: размер — «не меньше»' has "${_hwarn}блок — не меньше "
+# охват: archive/, старше 14 дней, симлинк, имя с обратной кавычкой — тишина
+rm -f "${_hf}"
+put_handoff "${p}/.dev/archive/HANDOFF-x-archive.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${p}" session-start
+check 'HANDOFF в .dev/archive/: пусто' empty
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"
+touch -d '2001-01-01 00:00:00' "${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF старше 14 дней: пусто' empty
+mv "${_hf}" "${p}/.dev/stack.md"
+ln -s "${p}/.dev/stack.md" "${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF-симлинк: пусто' empty
+rm -f "${_hf}" "${p}/.dev/stack.md"
+put_handoff "${p}/.dev/HANDOFF-a\`b.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${p}" session-start
+check 'HANDOFF с обратной кавычкой в имени: пусто' empty
+rm -f "${p}/.dev/HANDOFF-a\`b.md"
+put_handoff "${p}/.dev_files/HANDOFF-y.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${p}" session-start
+check 'HANDOFF в .dev_files/: сигнал' has 'HANDOFF `.dev_files/HANDOFF-y.md`: верхний блок'
+rm -f "${p}/.dev_files/HANDOFF-y.md"
+# четыре HANDOFF со стопкой — три по имени и «и ещё 1»
+for _n in a b c d; do put_handoff "${p}/.dev/HANDOFF-${_n}.md" "$(snap 2)"$'\n'"$(snap 1)"; done
+run_hook "${p}" session-start
+check 'HANDOFF, четыре файла: остаток числом' has $'\nИ ещё HANDOFF с тем же признаком: 1.\n'"${_hrule} ${_htail_start}"
+check 'HANDOFF, четыре файла: три по имени' test "$(grep -c '^HANDOFF `' <<<"${_out}")" -eq 3
+rm -f "${p}"/.dev/HANDOFF-[abcd].md
+# файл под git — тишина; тот же текст без коммита (контроль) — сигнал
+_gr="$(new_repo hgit)"
+put_handoff "${_gr}/.dev/HANDOFF-x.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${_gr}" session-start
+check 'HANDOFF вне git-индекса (контроль): сигнал' has "${_hwarn}${_hst2}."
+git -C "${_gr}" add -f .dev/HANDOFF-x.md
+git -C "${_gr}" -c user.name=t -c user.email=t@t commit -q -m h
+run_hook "${_gr}" session-start
+check 'HANDOFF под git: пусто' empty
+# память не нужна: перенос памяти переменной и нет каталога конфигурации
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"
+_extra_env=("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE=${_root}/elsewhere")
+run_hook "${p}" session-start
+check 'HANDOFF, память перенесена: сигнал' has "${_hwarn}${_hst2}."
+_extra_env=()
+run_hook "${p}" session-start "" "${_root}/no-such-cfg"
+check 'HANDOFF, нет каталога конфигурации: сигнал' has "${_hwarn}${_hst2}."
+# порядок: блок задач → HANDOFF (start); общий текст → рабочие файлы → HANDOFF (compact)
+put_list "${_cfg}" "${p}" "${fm}$(task x)"$'\n'
+run_hook "${p}" session-start
+check 'HANDOFF, start: после блока задач' in_order "${_head}" "${_start_text}" "${_hwarn}" "${_htail_start}"
+run_hook "${p}" compact "{\"session_id\":\"${_sid}\"}"
+check 'HANDOFF, compact: после задач, хвост compact' \
+  in_order "${_general}" 'Рабочие файлы' "${_head}" "${_compact_text}" "${_hwarn}" "${_htail_compact}"
+check 'HANDOFF, compact: хвоста start нет' hasnt "${_htail_start}"
+# локаль без UTF-8 (копия хука из 15д): признаки те же
+_hook_use="${_root}/hook-c.sh"
+run_hook "${p}" session-start
+check 'HANDOFF, локаль C: две записи' has "${_hwarn}${_hst2}."
+put_handoff "${_hf}" "${_cy}a"
+run_hook "${p}" session-start
+check 'HANDOFF, локаль C: 12289 байт' has "${_hwarn}блок — 12289 байт, больше порога 12288."
+_hook_use="${_hook}"
+rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
+
+# post-edit: правка HANDOFF рабочего каталога — код 2 по меткам; размер не судится
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"$'\n'"${_tpl}"
+for _tool in Edit Write MultiEdit; do
+  run_hook "${p}" post-edit "$(ev "${_hf}" "${_tool}")"
+  check "HANDOFF, post-edit (${_tool}): код 2" rc2
+done
+check 'HANDOFF, post-edit: точная причина в stderr' err_exact "${_post_head}${_hpost}${_hst2}. ${_hrule} ${_hpost_tail}"
+check 'HANDOFF, post-edit: stdout пуст' so_empty
+check 'HANDOFF, post-edit: текст пунктов не выводится' hasnt "${_mk}"
+put_handoff "${_hf}" "${_tpl}"
+run_hook "${p}" post-edit "$(ev "${_hf}")"
+check 'HANDOFF, post-edit, шаблон: пусто' empty
+check 'HANDOFF, post-edit, шаблон: код 0' rc0
+put_handoff "${_hf}" "${_cy}a"
+run_hook "${p}" post-edit "$(ev "${_hf}")"
+check 'HANDOFF, post-edit, большой блок без меток: код 0 (размер не судится)' rc0
+_ha="${p}/.dev/archive/HANDOFF-x-archive.md"
+run_hook "${p}" post-edit "$(ev "${_ha}")"
+check 'HANDOFF, post-edit, архив: код 0' rc0
+_po="$(new_project hother)"
+put_handoff "${_po}/.dev/HANDOFF-x.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${p}" post-edit "$(ev "${_po}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, post-edit, файл другого проекта: код 0' rc0
+run_hook "${_gr}" post-edit "$(ev "${_gr}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, post-edit, файл под git: код 0' rc0
+put_handoff "${_gr}/.dev/HANDOFF-z.md" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${_gr}" post-edit "$(ev "${_gr}/.dev/HANDOFF-z.md")"
+check 'HANDOFF, post-edit, в репозитории вне индекса (контроль): код 2' rc2
+
+# post-bash: HANDOFF, изменённый за время вызова, — код 2 по меткам и без памяти
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, свежая запись без памяти: код 2' rc2
+check 'HANDOFF, post-bash: точная причина со словами о Bash' \
+  err_exact "${_post_head}${_hpost}${_hst2}. ${_hrule} ${_post_bash} ${_hpost_tail}"
+run_hook "${p}" post-bash "$(evb -)"
+check 'HANDOFF, post-bash без duration_ms: HANDOFF не судится' empty
+run_hook "${p}" post-bash "$(evf 10)"
+check 'HANDOFF, post-bash, PostToolUseFailure: код 2' rc2
+# список и HANDOFF не по формату — обе причины, список первым
+put_list "${_cfg}" "${p}" "проза"$'\n'
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, список и HANDOFF: обе причины' \
+  err_exact "${_post_head}${_post_list}1. ${_rule} ${_post_bash} ${_post_tail}"$'\n'"${_post_head}${_hpost}${_hst2}. ${_hrule} ${_post_bash} ${_hpost_tail}"
+run_hook "${p}" post-bash "$(evb -)"
+check 'HANDOFF, post-bash без duration_ms: список — как прежде, HANDOFF нет' \
+  err_exact "${_post_head}${_post_list}1. ${_rule} ${_post_bash} ${_post_tail}"
+rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
+# файл под git в окне — тишина
+put_handoff "${_gr}/.dev/HANDOFF-z.md" "${_tpl}"
+put_handoff "${_gr}/.dev/HANDOFF-x.md" "$(snap 3)"$'\n'"$(snap 2)"$'\n'"$(snap 1)"
+run_hook "${_gr}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, файл под git: пусто' empty
+# вне окна: запись 4 с назад, команда 10 мс — тишина
+_ct="$(stat -c %Z -- "${_hf}")"
+wait_sec "$((_ct + 4))"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, запись вне окна: пусто' empty
+run_hook "${p}" post-bash "$(evb 6000)"
+check 'HANDOFF, post-bash, команда 6 с покрывает запись: код 2' rc2
 
 # --- 16. файл списка — симлинк: не читается ---
 p="$(new_project link)"
