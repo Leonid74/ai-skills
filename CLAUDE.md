@@ -35,10 +35,12 @@ ai-skills/
             ├── notify-sound.sh  ← Notification/Stop: звуковое уведомление
             └── post-compact-reminder.sh ← SessionStart(compact; startup|clear): напоминание после компакции,
                                             активные задачи списка «СТАРТ» при старте сессии, предупреждение
-                                            о формате файлов состояния (список «СТАРТ», счётчик вопросов);
+                                            о формате файлов состояния (список «СТАРТ», счётчик вопросов) и о
+                                            стопке в верхнем блоке HANDOFF (`.dev/`, `.dev_files/`);
                                             PostToolUse(Edit|Write|MultiEdit — post-edit; Bash — post-bash) и
-                                            PostToolUseFailure(Bash): код 2, если файл состояния изменён за время вызова
-                                            и не по формату (Bash-команды не разбираются — судится результат)
+                                            PostToolUseFailure(Bash): код 2, если файл состояния или HANDOFF изменён
+                                            за время вызова и не по формату (Bash-команды не разбираются — судится
+                                            результат)
 ```
 
 Плагин `andrej-karpathy-skills` подключён как внешний GitHub source
