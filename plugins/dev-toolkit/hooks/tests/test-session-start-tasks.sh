@@ -913,7 +913,7 @@ check 'HANDOFF, блок ровно 12288 байт: пусто' empty
 put_handoff "${_hf}" "${_cy}a"
 run_hook "${p}" session-start
 check 'HANDOFF, блок 12289 байт кириллицей: точный текст' \
-  is_exact "${_hwarn}блок — 12289 байт, больше порога 12288."$'\n'"${_hrule} ${_htail_start}"
+  is_exact "${_hwarn}блок — 12289 байт (порог 12288)."$'\n'"${_hrule} ${_htail_start}"
 put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"$'\n'"${_cy}a"
 run_hook "${p}" session-start
 check 'HANDOFF, оба признака: через «; »' has "${_hwarn}${_hst2}; блок — "
@@ -940,7 +940,8 @@ check 'HANDOFF, «Текущее состояние» строчными: пус
 printf '# HANDOFF\n\n%s\n%s\n' "$(snap 2)" "$(snap 1)" >"${_hf}"
 run_hook "${p}" session-start
 check 'HANDOFF без заголовка блока: пусто' empty
-# CRLF: «\r» в конце строки — не часть строки
+# CRLF: «\r» в конце строки не снимается — признаки смотрят начало строки (байт
+# «\r» — часть размера блока)
 put_handoff "${_hf}" "$(snap 2)"$'\r\n'"$(snap 1)"$'\r'
 run_hook "${p}" session-start
 check 'HANDOFF с CRLF: две записи' has "${_hwarn}${_hst2}."
@@ -1007,7 +1008,7 @@ run_hook "${p}" session-start
 check 'HANDOFF, локаль C: две записи' has "${_hwarn}${_hst2}."
 put_handoff "${_hf}" "${_cy}a"
 run_hook "${p}" session-start
-check 'HANDOFF, локаль C: 12289 байт' has "${_hwarn}блок — 12289 байт, больше порога 12288."
+check 'HANDOFF, локаль C: 12289 байт' has "${_hwarn}блок — 12289 байт (порог 12288)."
 _hook_use="${_hook}"
 rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
 
@@ -1071,6 +1072,173 @@ run_hook "${p}" post-bash "$(evb 10)"
 check 'HANDOFF, post-bash, запись вне окна: пусто' empty
 run_hook "${p}" post-bash "$(evb 6000)"
 check 'HANDOFF, post-bash, команда 6 с покрывает запись: код 2' rc2
+
+# --- 15и. HANDOFF: «не под git» по физическому каталогу файла, сбой git, разбор
+# блока по CommonMark, потолок чтения, охват post-режимов, вывод на старте ---
+_stack="$(snap 2)"$'\n'"$(snap 1)"
+# симлинк .dev на закоммиченный каталог (чужой репозиторий) — не судится нигде
+_gs="$(new_repo hsym)"
+put_handoff "${_gs}/docs/HANDOFF-x.md" "${_stack}"
+ln -s docs "${_gs}/.dev"
+git -C "${_gs}" add -A
+git -C "${_gs}" -c user.name=t -c user.email=t@t commit -q -m h
+run_hook "${_gs}" session-start
+check 'HANDOFF, .dev — симлинк на закоммиченный каталог: старт пусто' empty
+run_hook "${_gs}" post-edit "$(p="${_gs}" ev "${_gs}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, .dev — симлинк на закоммиченный каталог: post-edit код 0' rc0
+touch "${_gs}/docs/HANDOFF-x.md"
+run_hook "${_gs}" post-bash "$(p="${_gs}" evb 10)"
+check 'HANDOFF, .dev — симлинк на закоммиченный каталог: post-bash пусто' empty
+# симлинк .dev на игнорируемый каталог и на каталог вне git — свои, судятся
+_gi="$(new_repo hign)"
+put_handoff "${_gi}/ign/HANDOFF-x.md" "${_stack}"
+printf 'ign/\n' >"${_gi}/.gitignore"
+ln -s ign "${_gi}/.dev"
+run_hook "${_gi}" session-start
+check 'HANDOFF, .dev — симлинк на игнорируемый каталог: сигнал' has "${_hwarn}${_hst2}."
+run_hook "${_gi}" post-edit "$(p="${_gi}" ev "${_gi}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, .dev — симлинк на игнорируемый каталог: post-edit код 2' rc2
+_go="$(new_project hout)"
+put_handoff "${_root}/outside/HANDOFF-x.md" "${_stack}"
+ln -s "${_root}/outside" "${_go}/.dev"
+run_hook "${_go}" session-start
+check 'HANDOFF, .dev — симлинк на каталог вне git: сигнал' has "${_hwarn}${_hst2}."
+# подмодуль .dev с закоммиченным HANDOFF — под git, не судится
+_gsub="$(new_repo hsubsrc)"
+put_handoff "${_gsub}/HANDOFF-x.md" "${_stack}"
+git -C "${_gsub}" add -A
+git -C "${_gsub}" -c user.name=t -c user.email=t@t commit -q -m h
+_gm="$(new_repo hsuper)"
+git -C "${_gm}" -c protocol.file.allow=always submodule add -q "${_gsub}" .dev >/dev/null 2>&1
+git -C "${_gm}" -c user.name=t -c user.email=t@t commit -q -m s
+check 'фикстура подмодуля: HANDOFF на месте' test -f "${_gm}/.dev/HANDOFF-x.md"
+run_hook "${_gm}" session-start
+check 'HANDOFF в подмодуле .dev: старт пусто' empty
+run_hook "${_gm}" post-edit "$(p="${_gm}" ev "${_gm}/.dev/HANDOFF-x.md")"
+check 'HANDOFF в подмодуле .dev: post-edit код 0' rc0
+# сбой git (битый индекс) при закоммиченном HANDOFF — не судится
+_gb="$(new_repo hbroken)"
+put_handoff "${_gb}/.dev/HANDOFF-x.md" "${_stack}"
+git -C "${_gb}" add -f .dev/HANDOFF-x.md
+git -C "${_gb}" -c user.name=t -c user.email=t@t commit -q -m h
+printf 'garbage' >"${_gb}/.git/index"
+check 'фикстура битого индекса: git ls-files падает' test "$(git -C "${_gb}" ls-files >/dev/null 2>&1; echo $?)" -ne 0
+run_hook "${_gb}" session-start
+check 'HANDOFF, сбой git (битый индекс): старт пусто' empty
+run_hook "${_gb}" post-edit "$(p="${_gb}" ev "${_gb}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, сбой git (битый индекс): post-edit код 0' rc0
+
+# post-режимы: имя вне allowlist, .dev_files/, симлинк файла, проект без памяти
+p="$(new_project hpost)"
+put_handoff "${p}/.dev/HANDOFF-a\`b.md" "${_stack}"
+run_hook "${p}" post-edit "$(ev "${p}/.dev/HANDOFF-a\`b.md")"
+check 'HANDOFF, post-edit, имя с обратной кавычкой: код 0' rc0
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, имя с обратной кавычкой: пусто' empty
+rm -f "${p}/.dev/HANDOFF-a\`b.md"
+put_handoff "${p}/.dev_files/HANDOFF-y.md" "${_stack}"
+run_hook "${p}" post-edit "$(ev "${p}/.dev_files/HANDOFF-y.md")"
+check 'HANDOFF, post-edit, .dev_files/: код 2' rc2
+check 'HANDOFF, post-edit, .dev_files/: путь в причине' err_has 'HANDOFF `.dev_files/HANDOFF-y.md` после него'
+check 'HANDOFF, проект без каталога памяти (фикстура)' test ! -d "${_cfg}/projects/$(slug "${p}")"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, .dev_files/ без памяти: код 2' rc2
+rm -f "${p}/.dev_files/HANDOFF-y.md"
+put_handoff "${_root}/outside2/HANDOFF-s.md" "${_stack}"
+mkdir -p "${p}/.dev"
+ln -s "${_root}/outside2/HANDOFF-s.md" "${p}/.dev/HANDOFF-s.md"
+run_hook "${p}" post-edit "$(ev "${p}/.dev/HANDOFF-s.md")"
+check 'HANDOFF, post-edit, файл-симлинк: код 0' rc0
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, файл-симлинк: пусто' empty
+rm -f "${p}/.dev/HANDOFF-s.md"
+# -ef: свой HANDOFF со стопкой, правится одноимённый файл другого проекта — код 0
+put_handoff "${p}/.dev/HANDOFF-x.md" "${_stack}"
+run_hook "${p}" post-edit "$(ev "${_po}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, post-edit, одноимённый файл другого проекта при своей стопке: код 0' rc0
+run_hook "${p}" post-edit "$(ev "${p}/.dev/HANDOFF-x.md")"
+check 'HANDOFF, post-edit, свой файл (контроль): код 2' rc2
+# post-bash: разные ctime у файла состояния и HANDOFF (индекс в общем выводе stat)
+_ct="$(stat -c %Z -- "${p}/.dev/HANDOFF-x.md")"
+wait_sec "$((_ct + 4))"
+put_list "${_cfg}" "${p}" "${fm}$(task x)"$'\n'
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, свежий чистый список и старая стопка HANDOFF: пусто' empty
+put_list "${_cfg}" "${p}" "проза"$'\n'
+_ct="$(stat -c %Z -- "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md")"
+wait_sec "$((_ct + 4))"
+put_handoff "${p}/.dev/HANDOFF-x.md" "${_stack}"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, старый грязный список и свежая стопка: только причина HANDOFF' \
+  err_exact "${_post_head}${_hpost}${_hst2}. ${_hrule} ${_post_bash} ${_hpost_tail}"
+# HANDOFF исчез между glob и stat (заглушка stat не отвечает по HANDOFF): файлы
+# состояния судятся повтором stat
+put_list "${_cfg}" "${p}" "проза"$'\n'
+mkdir -p "${_root}/stub3"
+printf '#!/bin/sh\nshift 2\n[ "$1" = "--" ] && shift\nfor f; do case "$f" in */HANDOFF*.md) ;; *) date +%%s ;; esac; done\n' >"${_root}/stub3/stat"
+chmod +x "${_root}/stub3/stat"
+_extra_env=("PATH=${_root}/stub3:${PATH}")
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, stat не ответил по HANDOFF: причина по списку' \
+  err_exact "${_post_head}${_post_list}1. ${_rule} ${_post_bash} ${_post_tail}"
+_extra_env=()
+rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
+
+# разбор блока: ограды по CommonMark, заголовок с отступом, «#117» — не заголовок
+p="$(new_project hscan)"
+_hf="${p}/.dev/HANDOFF-x.md"
+put_handoff "${_hf}" "${_tpl}"$'\n```git push``` — выполнен.' $'\n## Журнал\n\n'"${_stack}"$'\n'
+run_hook "${p}" session-start
+check 'HANDOFF, строка с инлайн-кодом ``` — не ограда: журнал после заголовка не в блоке' empty
+put_handoff "${_hf}" $'```git push``` — выполнен.\n'"${_stack}"
+run_hook "${p}" session-start
+check 'HANDOFF, строка с инлайн-кодом ``` — не ограда: метки после неё считаются' has "${_hwarn}${_hst2}."
+put_handoff "${_hf}" "${_tpl}"$'\n```\n~~~\n```' $'\n## Журнал\n\n'"${_stack}"$'\n'
+run_hook "${p}" session-start
+check 'HANDOFF, ~~~ внутри ``` не закрывает ограду: журнал не в блоке' empty
+put_handoff "${_hf}" "${_tpl}"$'\n```md\n'"${_stack}"$'\n```'
+run_hook "${p}" session-start
+check 'HANDOFF, метки внутри ограды не считаются' empty
+put_handoff "${_hf}" $'````\n```\n## внутри ограды\n````\n'"${_stack}"
+run_hook "${p}" session-start
+check 'HANDOFF, ``` не закрывает ````: заголовок внутри — не конец блока' has "${_hwarn}${_hst2}."
+put_handoff "${_hf}" $'   ```\n## внутри ограды\n  ```\n'"${_stack}"
+run_hook "${p}" session-start
+check 'HANDOFF, ограда с отступом 3 и закрытие с отступом 2' has "${_hwarn}${_hst2}."
+put_handoff "${_hf}" "${_tpl}" $'\n  ## Решения\n\n'"${_stack}"$'\n'
+run_hook "${p}" session-start
+check 'HANDOFF, заголовок с отступом 2 — конец блока' empty
+put_handoff "${_hf}" $'#117 смёржен, дальше по плану.\n'"${_stack}"
+run_hook "${p}" session-start
+check 'HANDOFF, «#117» в блоке — не заголовок' has "${_hwarn}${_hst2}."
+# размер: последняя строка без перевода строки — без лишнего байта
+printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s' "$(printf 'x%.0s' $(seq 1 12287))" >"${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF, блок ровно 12288 байт без завершающего перевода строки: пусто' empty
+printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s' "$(printf 'x%.0s' $(seq 1 12288))" >"${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF, 12289 байт без перевода строки: сигнал' has "${_hwarn}блок — 12289 байт (порог 12288)."
+# строка без перевода строки длиннее окна — чтение ограничено 64 КБ
+printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s' "$(printf 'x%.0s' $(seq 1 200000))" >"${_hf}"
+run_hook "${p}" session-start
+check 'HANDOFF, строка 200 000 байт без \n: «не меньше» в пределах окна' has "${_hwarn}блок — не меньше 65"
+check 'HANDOFF, строка 200 000 байт без \n: число не больше окна' hasnt 'не меньше 200'
+# охват старта: PLAN с тем же заголовком и метками — не HANDOFF
+rm -f "${_hf}"
+printf '# PLAN\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s\n' "${_stack}" >"${p}/.dev/PLAN-x-2026-11-27.md"
+run_hook "${p}" session-start
+check 'HANDOFF, PLAN с заголовком блока и метками: пусто' empty
+rm -f "${p}/.dev/PLAN-x-2026-11-27.md"
+# вывод: ровно три HANDOFF — без остатка; compact с двумя — каждый по разу
+for _n in a b c; do put_handoff "${p}/.dev/HANDOFF-${_n}.md" "${_stack}"; done
+run_hook "${p}" session-start
+check 'HANDOFF, ровно три файла: три по имени' test "$(grep -c '^HANDOFF `' <<<"${_out}")" -eq 3
+check 'HANDOFF, ровно три файла: без строки остатка' hasnt 'И ещё HANDOFF'
+rm -f "${p}/.dev/HANDOFF-c.md"
+run_hook "${p}" compact "{\"session_id\":\"${_sid}\"}"
+check 'HANDOFF, compact, два файла: два по имени' test "$(grep -c '^HANDOFF `' <<<"${_out}")" -eq 2
+check 'HANDOFF, compact, два файла: HANDOFF-a назван один раз' test "$(grep -c '^HANDOFF `.dev/HANDOFF-a.md`' <<<"${_out}")" -eq 1
+check 'HANDOFF, compact, два файла: без строки остатка' hasnt 'И ещё HANDOFF'
 
 # --- 16. файл списка — симлинк: не читается ---
 p="$(new_project link)"
