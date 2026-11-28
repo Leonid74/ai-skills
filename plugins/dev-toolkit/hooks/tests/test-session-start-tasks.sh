@@ -1183,6 +1183,19 @@ check 'HANDOFF, post-bash, stat не ответил по HANDOFF: причина
   err_exact "${_post_head}${_post_list}1. ${_rule} ${_post_bash} ${_post_tail}"
 _extra_env=()
 rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
+# stat вернул не число по одному HANDOFF (строк столько же): этот файл не судится,
+# без ошибки арифметики bash в stderr; второй HANDOFF со стопкой — судится
+put_handoff "${p}/.dev/HANDOFF-a.md" "${_stack}"
+put_handoff "${p}/.dev/HANDOFF-x.md" "${_stack}"
+mkdir -p "${_root}/stub4"
+printf '#!/bin/sh\nshift 2\n[ "$1" = "--" ] && shift\nfor f; do case "$f" in */HANDOFF-a.md) echo 1x ;; *) date +%%s ;; esac; done\n' >"${_root}/stub4/stat"
+chmod +x "${_root}/stub4/stat"
+_extra_env=("PATH=${_root}/stub4:${PATH}")
+run_hook "${p}" post-bash "$(evb 10)"
+check 'HANDOFF, post-bash, ctime не число: файл пропущен, без ошибки bash' \
+  err_exact "${_post_head}${_hpost}${_hst2}. ${_hrule} ${_post_bash} ${_hpost_tail}"
+_extra_env=()
+rm -f "${p}/.dev/HANDOFF-a.md"
 
 # разбор блока: ограды по CommonMark, заголовок с отступом, «#117» — не заголовок
 p="$(new_project hscan)"
