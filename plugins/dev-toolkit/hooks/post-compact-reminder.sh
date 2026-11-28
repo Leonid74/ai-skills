@@ -706,8 +706,12 @@ judge_handoff() {
 # GIT_DIR/GIT_WORK_TREE из окружения он не видит (граница, как у memory_dir).
 handoff_judgeable() {
   local d r x rc
-  d="$(cd -P -- "${1%/*}" 2>/dev/null && pwd)" || return 1
-  r="$(cd -P -- "${project}" 2>/dev/null && pwd)" || return 1
+  # Метка «x» после pwd: $( ) срезает переводы строки в конце, и корень «p⏎»
+  # стал бы соседним «p» — git пошёл бы в чужой каталог.
+  d="$(cd -P -- "${1%/*}" 2>/dev/null && pwd && printf x)" || return 1
+  d="${d%$'\n'x}"
+  r="$(cd -P -- "${project}" 2>/dev/null && pwd && printf x)" || return 1
+  r="${r%$'\n'x}"
   if [[ "${r}" == / || ("${d}" != "${r}" && "${d}" != "${r}/"*) ]]; then
     up_git "${d}" && return 1
     return 0

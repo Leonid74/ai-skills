@@ -1146,7 +1146,8 @@ mkdir -p "${_gx}/.dev/objects" "${_gx}/.dev/refs"
 printf 'ref: refs/heads/main\n' >"${_gx}/.dev/HEAD"
 : >"${_gx}/.dev/objects/.keep"
 : >"${_gx}/.dev/refs/.keep"
-printf '[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tworktree = .\n\tfsmonitor = %s\n' "${_root}/fsm.sh" >"${_gx}/.dev/config"
+# bare = false и worktree: так git -C .dev исполнил бы fsmonitor (с bare = true — нет)
+printf '[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = .\n\tfsmonitor = %s\n' "${_root}/fsm.sh" >"${_gx}/.dev/config"
 put_handoff "${_gx}/.dev/HANDOFF-x.md" "${_stack}"
 git -C "${_gx}" add -f -A
 git -C "${_gx}" -c user.name=t -c user.email=t@t commit -q -m h
@@ -1191,6 +1192,28 @@ put_handoff "${_gl}/.dev/HANDOFF-x.md" "${_stack}"
 ln -s "${_gl}" "${_root}/hlink"
 run_hook "${_root}/hlink" session-start
 check 'HANDOFF, проект по пути-симлинку, HANDOFF не отслеживается: сигнал' has "${_hwarn}${_hst2}."
+# .dev — симлинк на соседний каталог с тем же префиксом имени (proj → proj-notes): вне корня
+_gp="$(new_project hpre)"
+put_handoff "${_root}/hpre-notes/HANDOFF-x.md" "${_stack}"
+ln -s "${_root}/hpre-notes" "${_gp}/.dev"
+run_hook "${_gp}" session-start
+check 'HANDOFF, .dev — симлинк на соседний каталог-префикс: сигнал' has "${_hwarn}${_hst2}."
+# корень с переводом строки в конце имени: git не уходит в соседний каталог без него
+_gn="$(new_repo hnl)"
+mkdir -p "${_gn}/.dev"
+printf '[core]\n\tfsmonitor = %s\n' "${_root}/fsm.sh" >>"${_gn}/.git/config"
+put_handoff "${_gn}/.dev/HANDOFF-x.md" "${_stack}"
+mkdir -p "${_gn}"$'\n'
+ln -s ../hnl/.dev "${_gn}"$'\n/.dev'
+rm -f "${_root}/fsm-marker"
+run_hook "${_gn}"$'\n' session-start
+check 'HANDOFF, корень «hnl⏎» рядом с репозиторием hnl: fsmonitor соседа не исполнен' test ! -e "${_root}/fsm-marker"
+check 'HANDOFF, корень «hnl⏎» рядом с репозиторием hnl: не судится (.git у цели)' empty
+p="$(new_project hsolo)"$'\n'
+mkdir -p "${p}"
+put_handoff "${p}/.dev/HANDOFF-x.md" "${_stack}"
+run_hook "${p}" session-start
+check 'HANDOFF, корень с переводом строки в конце имени: сигнал' has "${_hwarn}${_hst2}."
 
 # post-режимы: имя вне allowlist, .dev_files/, симлинк файла, проект без памяти
 p="$(new_project hpost)"
