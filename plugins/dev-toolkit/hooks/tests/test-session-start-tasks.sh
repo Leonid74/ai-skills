@@ -7,7 +7,7 @@
 # Каждый вектор строит временные проект и каталог конфигурации Claude Code,
 # кладёт список «СТАРТ» (autopilot-start.md) в память проекта и проверяет
 # вывод и код хука. Векторы post-bash судят время изменения файла (ctime),
-# подделать его нельзя — стенд шесть раз ждёт по 3–4 секунды, а границу окна
+# подделать его нельзя — стенд одиннадцать раз ждёт по 2–4 секунды, а границу окна
 # проверяет в точную секунду. Запуск из корня репозитория:
 #   bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh
 # Обратные кавычки в одинарных — разметка ожидаемого текста (SC2016); код
@@ -223,7 +223,7 @@ qline_f() { printf 'Вопросы пользователю: последний 
 _qrule='Файл вопроса: первая строка `# В-N`, затем пункты вопроса, последней — `Статус: открыт`; при ответе эту строку одним Edit заменяют строками `Статус: закрыт <время>`, `Ответ владельца (дословно): «…»` и `Принято: …`; снятый вопрос — `Статус: снят <дата> — <причина>` без ответа; файл не журнал — не больше 8192 байт (шаг 4 скилла `autopilot`).'
 _qtail='Внесённое этим вызовом исправь тем же шагом инструментом Edit; файл чужого вопроса или файл, который этот вызов не писал, — не трогай, назови пользователю.'
 _qfrozen='Счётчик вопросов (`question-counter.md` в памяти проекта) после него изменён, а вопросы проекта уже ведутся файлами `questions/q-NNNN.md`: прежний счётчик — архив, его не правят (шаг 4 скилла `autopilot`).'
-_qftail='Внесённое этим вызовом перенеси тем же шагом инструментом Edit: новый вопрос — своим файлом `questions/q-NNNN.md`, ответ — в файл своего вопроса, а из счётчика внесённое убери; этот вызов файл не писал — не трогай, назови пользователю.'
+_qftail='Внесённое этим вызовом перенеси тем же шагом инструментом Edit: новый вопрос — своим файлом `questions/q-NNNN.md`, ответ — в файл своего вопроса, а из счётчика внесённое убери; правка, которая только убирает внесённое, даст этот сигнал ещё раз — это ожидаемо, повторять её не нужно, дальше счётчик не трогай; этот вызов файл не писал — не трогай, назови пользователю.'
 
 # --- 1. start, одна задача: полный текст ---
 p="$(new_project one)"
@@ -1560,8 +1560,9 @@ check 'post-edit, счётчик при файлах вопросов: код 2'
 check 'post-edit, счётчик при файлах вопросов: точный сигнал' err_exact "${_post_head}${_qfrozen} ${_qftail}"
 put_counter "${_cfg}" "${p}" "${_h1}"$'\n'"${_h1}"$'\n'
 run_hook "${p}" post-edit "$(ev "${_qc}")"
-check 'post-edit, счётчик при файлах и две шапки: оба сигнала, заморозка первой' \
-  err_exact "${_post_head}${_qfrozen} ${_qftail}"$'\n'"${_post_head}${_post_counter}2, нужна одна. ${_crule} ${_post_ctail}"
+# шапки архива не судятся (В-50): при двух шапках — только сигнал заморозки
+check 'post-edit, счётчик при файлах и две шапки: только заморозка (шапки архива не судятся)' \
+  err_exact "${_post_head}${_qfrozen} ${_qftail}"
 put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** В-42."$'\n'
 mv "${_qd}" "${_qm}/questions.real"
 mkdir -p "${_qd}"
@@ -1592,6 +1593,224 @@ put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный ном
 run_hook "${p}" post-bash "$(evb 10)"
 check 'post-bash, счётчик изменён при файлах вопросов: точный сигнал' \
   err_exact "${_post_head}${_qfrozen} ${_post_bash} ${_qftail}"
+
+# --- 15к (продолжение): правки по ревью 1 — заморозка только при изменении этим
+# вызовом, шапки архива не судятся (В-50), строка старта без подделки и с
+# нечитаемыми файлами, единое правило шапки, пробелы, найденные мутантами ---
+# Векторы с правами (chmod) под root не работают: root читает всё.
+_q_root=0
+[[ "${EUID}" -eq 0 ]] && _q_root=1
+# evf0: событие PostToolUseFailure для Bash без поля duration_ms.
+evf0() { printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"false","description":"d"},"tool_use_id":"toolu_01","error":"Exit code 1","is_interrupt":false}' "${_sid}" "${p}"; }
+# qset <имя проекта>: новый проект, пути его памяти в _qm, _qd, _qc.
+qset() {
+  p="$(new_project "$1")"
+  _qm="${_cfg}/projects/$(slug "${p}")/memory"
+  _qd="${_qm}/questions"
+  _qc="${_qm}/question-counter.md"
+}
+_qread='хук не смог их прочитать'
+
+# заморозка — только при изменении этим вызовом: событие без duration_ms (Bash и
+# PostToolUseFailure) счётчик «изменённым» не делает
+qset qfresh
+put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** В-42."$'\n'
+put_q q-0043.md "$(q_open_t 43)"$'\n'
+_ct="$(stat -c %Z -- "${_qc}")"
+wait_sec "$((_ct + 4))"
+run_hook "${p}" post-bash "$(evb -)"
+check 'post-bash без duration_ms, счётчик и файлы вопросов: заморозки нет' empty
+check 'post-bash без duration_ms, счётчик и файлы вопросов: код 0' rc0
+run_hook "${p}" post-bash "$(evf0)"
+check 'PostToolUseFailure без duration_ms, счётчик и файлы вопросов: заморозки нет' empty
+# шапки архива не судятся (В-50): две шапки при файлах вопросов — ни после
+# вызова без окна, ни на старте
+put_counter "${_cfg}" "${p}" "${_h1}"$'\n'"${_h1}"$'\n'
+run_hook "${p}" post-bash "$(evb -)"
+check 'post-bash без duration_ms, две шапки в архиве: пусто' empty
+run_hook "${p}" session-start
+check 'старт, две шапки в архиве при файлах вопросов: предупреждения о шапках нет' hasnt "${_cwarn}"
+check 'старт, две шапки в архиве при файлах вопросов: строка о вопросах есть' has "$(qline_f 43 'открытые — В-43')"
+# имя с переводом строки номер не подделывает (граница: такое имя только подложить)
+printf '%s\n' "$(q_open_t 99)" >"${_qd}/"$'q-x\nq-999999999.md:1\nq-y.md'
+run_hook "${p}" session-start
+check 'старт, имя с переводом строки: номер не подделан' has "$(qline_f 43 'открытые — В-43')"
+rm -f "${_qd}/"$'q-x\nq-999999999.md:1\nq-y.md'
+# дубли номера: q-43.md и q-0043.md открыты — номер один раз
+put_q q-43.md "$(q_open_t 43)"$'\n'
+run_hook "${p}" session-start
+check 'старт, q-43.md и q-0043.md: открытый номер один раз' has "$(qline_f 43 'открытые — В-43')"
+rm -f "${_qd}/q-43.md"
+# больше 64 КБ — номер в счёт, в открытые нет; 20 КБ — открыт; цитата строки
+# статуса в закрытом и «Статус: открыто» — не открыты; вложенный каталог — не в счёт
+_pad90="$(printf 'x%.0s' $(seq 1 90000))"
+_pad20="$(printf 'x%.0s' $(seq 1 20000))"
+put_q q-0200.md $'# В-200\n\n- '"${_pad90}"$'\n\nСтатус: открыт\n'
+put_q q-0060.md $'# В-60\n\n- '"${_pad20}"$'\n\nСтатус: открыт\n'
+put_q q-0044.md $'# В-44\n\n- Было до ответа: Статус: открыт\n\nСтатус: закрыт 2026-11-29T10:39Z\nОтвет владельца (дословно): «да»\n'
+put_q q-0045.md $'# В-45\n\nСтатус: открыто\n'
+mkdir -p "${_qd}/archive"
+q_open_t 300 >"${_qd}/archive/q-0300.md"
+run_hook "${p}" session-start
+check 'старт, > 64 КБ, 20 КБ, якоря статуса, вложенный каталог' has "$(qline_f 200 'открытые — В-43, В-60')"
+rm -f "${_qd}/q-0200.md" "${_qd}/q-0060.md" "${_qd}/q-0044.md" "${_qd}/q-0045.md"
+# вложенный каталог не судится и после Bash-вызова (свежий файл в archive/).
+# Рядом в questions/ — старый одноимённый файл не по формату: без -maxdepth 1 find
+# нашёл бы archive/q-0300.md, а судился бы questions/q-0300.md — ложный код 2.
+# Счётчик и прочие файлы — вне окна, чтобы сигнал мог дать только этот путь.
+printf '# В-1\n' >"${_qd}/q-0300.md"
+_ct="$(stat -c %Z -- "${_qd}/q-0300.md")"
+wait_sec "$((_ct + 4))"
+printf '# В-1\n' >"${_qd}/archive/q-0300.md"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'post-bash, свежий файл в questions/archive/ при старом одноимённом: пусто' empty
+rm -f "${_qd}/q-0300.md"
+rm -rf "${_qd}/archive"
+# нечитаемый файл: номер в счёт, в открытые нет; после правки и Bash-вызова не
+# судится, путь в вывод не попадает; нечитаемый каталог — строка «не смог прочитать»
+if ((!_q_root)); then
+  put_q q-0070.md "$(q_open_t 70)"$'\n'
+  chmod 000 "${_qd}/q-0070.md"
+  run_hook "${p}" session-start
+  check 'старт, нечитаемый q-0070.md: номер в счёт, в открытые нет' has "$(qline_f 70 'открытые — В-43')"
+  run_hook "${p}" post-edit "$(ev "${_qd}/q-0070.md")"
+  check 'post-edit, нечитаемый файл вопроса: пусто' empty
+  run_hook "${p}" post-bash "$(evb 10)"
+  check 'post-bash, нечитаемый файл вопроса в окне: пусто' empty
+  check 'post-bash, нечитаемый файл вопроса: путь памяти не выводится' hasnt "${_qd}"
+  chmod 644 "${_qd}/q-0070.md"
+  rm -f "${_qd}/q-0070.md"
+  chmod 100 "${_qd}"
+  run_hook "${p}" session-start
+  check 'старт, нечитаемый каталог вопросов: строка «не смог прочитать»' has "${_qread}"
+  check 'старт, нечитаемый каталог вопросов: номер из шапки не выдаётся' hasnt 'последний выданный номер — В-'
+  chmod 755 "${_qd}"
+else
+  printf 'SKIP: векторы с правами (chmod) под root\n'
+fi
+# find без -printf (BSD, busybox) — строка «не смог прочитать», а не номер из шапки
+mkdir -p "${_root}/stubfind"
+printf '#!/bin/sh\nfor a; do [ "$a" = -printf ] && { echo "find: unknown predicate" >&2; exit 1; }; done\nexec find "$@"\n' >"${_root}/stubfind/find"
+sed -i "s|exec find|exec $(command -v find)|" "${_root}/stubfind/find"
+chmod +x "${_root}/stubfind/find"
+_extra_env=("PATH=${_root}/stubfind:${PATH}")
+run_hook "${p}" session-start
+check 'старт, find без -printf: строка «не смог прочитать»' has "${_qread}"
+_extra_env=()
+
+# одно правило шапки для числа и шапок, под C.UTF-8 и без UTF-8-локали (копия
+# хука из 15д): три живые формы, упоминание до и после шапки, проза за пределом
+# 40 символов, две шапки подряд
+qset qtable
+for _hu in "${_hook}" "${_root}/hook-c.sh"; do
+  _hook_use="${_hu}"
+  _hl="${_hu##*/}"
+  for _row in \
+    '42|**Последний выданный номер:** В-42' \
+    '87|Последний выданный номер вопроса: **В-87**' \
+    '229|**Последний выданный номер: В-229.**' \
+    '5|«Последний выданный номер» **Последний выданный номер:** В-5' \
+    '7|**Последний выданный номер:** В-7. Слова «Последний выданный номер» не копировать.' \
+    '42|**Последний выданный номер:** В-42.
+Последний выданный номер другого проекта смотри в его собственной памяти, например В-160.' \
+    '9|**Последний выданный номер:** **Последний выданный номер:** В-9'; do
+    put_counter "${_cfg}" "${p}" "${cfm}${_row#*|}"$'\n'
+    run_hook "${p}" session-start
+    check "таблица шапки (${_hl}): «${_row#*|}» → В-${_row%%|*}" has "$(qline_c "${_row%%|*}")"
+  done
+  put_counter "${_cfg}" "${p}" "${cfm}«Последний выданный номер» **Последний выданный номер:** В-5"$'\n'
+  run_hook "${p}" session-start
+  check "таблица шапки (${_hl}): упоминание перед шапкой — шапка одна" hasnt "${_cwarn}"
+  put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** **Последний выданный номер:** В-9"$'\n'
+  run_hook "${p}" session-start
+  check "таблица шапки (${_hl}): две шапки подряд — две" has "${_cwarn}2, нужна одна."
+done
+_hook_use="${_hook}"
+# шапка больше номеров файлов: номер из шапки
+put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** В-142."$'\n'
+put_q q-0140.md "$(q_open_t 140)"$'\n'
+run_hook "${p}" session-start
+check 'старт, шапка В-142 и открытый q-0140.md: номер из шапки' has "$(qline_f 142 'открытые — В-140')"
+
+# не файлы вопросов: симлинк, q-draft.md, номер из 10 цифр — заморозки нет,
+# после правки и после Bash-вызова не судятся
+qset qany
+put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** В-1."$'\n'
+mkdir -p "${_qd}" "${_root}/qelse2"
+printf '# В-1\n' >"${_root}/qelse2/q-0001.md"
+ln -s "${_root}/qelse2/q-0001.md" "${_qd}/q-0001.md"
+run_hook "${p}" post-edit "$(ev "${_qc}")"
+check 'post-edit счётчика, в questions/ только симлинк: заморозки нет' empty
+rm -f "${_qd}/q-0001.md"
+printf '# черновик\n' >"${_qd}/q-draft.md"
+run_hook "${p}" post-edit "$(ev "${_qc}")"
+check 'post-edit счётчика, в questions/ только q-draft.md: заморозки нет' empty
+run_hook "${p}" post-edit "$(ev "${_qd}/q-draft.md")"
+check 'post-edit, q-draft.md: не судится' empty
+run_hook "${p}" post-bash "$(evb 10)"
+check 'post-bash, свежий q-draft.md: не судится' empty
+rm -f "${_qd}/q-draft.md"
+printf '# В-2\n' >"${_qd}/q-0000000001.md"
+run_hook "${p}" post-edit "$(ev "${_qc}")"
+check 'post-edit счётчика, в questions/ только q-0000000001.md: заморозки нет' empty
+run_hook "${p}" post-edit "$(ev "${_qd}/q-0000000001.md")"
+check 'post-edit, q-0000000001.md (10 цифр): не судится' empty
+rm -f "${_qd}/q-0000000001.md"
+# post-edit: каталог questions — симлинк — не судится; пустые строки до заголовка — по образцу
+mkdir -p "${_root}/qelse3"
+printf '# В-44\n' >"${_root}/qelse3/q-0043.md"
+rmdir "${_qd}"
+ln -s "${_root}/qelse3" "${_qd}"
+run_hook "${p}" post-edit "$(ev "${_qd}/q-0043.md")"
+check 'post-edit, каталог questions — симлинк: пусто' empty
+rm -f "${_qd}"
+put_q q-0043.md $'\n\n# В-43\n\nСтатус: открыт\n'
+run_hook "${p}" post-edit "$(ev "${_qd}/q-0043.md")"
+check 'post-edit, пустые строки до заголовка: по образцу' empty
+# тот же путь вне памяти — не судится: в памяти одноимённый файл не по формату,
+# так что тишину даёт сверка пути (-ef)
+put_q q-0043.md $'# В-44\n\nСтатус: открыт\n'
+mkdir -p "${p}/questions"
+printf '# В-43\n\nСтатус: открыт\n' >"${p}/questions/q-0043.md"
+run_hook "${p}" post-edit "$(ev "${p}/questions/q-0043.md")"
+check 'post-edit, файл вопроса вне памяти при одноимённом не по формату в памяти: пусто' empty
+run_hook "${p}" post-edit "$(ev "${_qd}/q-0043.md")"
+check 'фикстура -ef: файл в памяти не по формату (код 2 по его пути)' rc2
+
+# сбой stat по HANDOFF и по файлам состояния — файлы вопросов всё равно судятся
+qset qstat
+mkdir -p "${p}/.dev" "${_root}/stubstat"
+printf '# ТЕКУЩЕЕ СОСТОЯНИЕ\n\n- Время: 2026-11-29\n' >"${p}/.dev/HANDOFF-x.md"
+printf '#!/bin/sh\nexit 1\n' >"${_root}/stubstat/stat"
+chmod +x "${_root}/stubstat/stat"
+put_q q-0001.md $'# В-2\n\nСтатус: открыт\n'
+_extra_env=("PATH=${_root}/stubstat:${PATH}")
+run_hook "${p}" post-bash "$(evb 10)"
+check 'post-bash, stat не ответил, без списка и счётчика: файл вопроса судится' err_has 'Файл вопроса `questions/q-0001.md`'
+put_counter "${_cfg}" "${p}" "${cfm}**Последний выданный номер:** В-1."$'\n'
+run_hook "${p}" post-bash "$(evb 10)"
+check 'post-bash, stat не ответил, счётчик есть: файл вопроса судится' err_has 'Файл вопроса `questions/q-0001.md`'
+_extra_env=()
+
+# граница окна у файлов вопросов: запись 2 с назад, команда 2 с (окно 4 с) — судится
+qset qwin
+printf -v _now '%(%s)T' -1
+wait_sec "$((_now + 1))"
+put_q q-0001.md $'# В-2\n\nСтатус: открыт\n'
+_ct="$(stat -c %Z -- "${_qd}/q-0001.md")"
+wait_sec "$((_ct + 2))"
+run_hook "${p}" post-bash "$(evb 2000)"
+check 'post-bash, файл вопроса 2 с назад, окно 4 с: код 2' rc2
+
+# без duration_ms файлы вопросов не судятся и в проекте со списком (qd обнуляется,
+# хотя ранний выход по файлам состояния не срабатывает): запись в начале секунды
+qset qnodur
+put_list "${_cfg}" "${p}" "${fm}$(task roave)"$'\n'
+printf -v _now '%(%s)T' -1
+wait_sec "$((_now + 1))"
+put_q q-0001.md $'# В-2\n\nСтатус: открыт\n'
+run_hook "${p}" post-bash "$(evb -)"
+check 'post-bash без duration_ms, список есть, свежий файл вопроса: не судится' empty
 
 # --- 16. файл списка — симлинк: не читается ---
 p="$(new_project link)"
