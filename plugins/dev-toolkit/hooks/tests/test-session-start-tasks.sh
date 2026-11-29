@@ -674,6 +674,7 @@ check 'счётчик, compact: без хвоста start' hasnt "${_ctail_start
 printf '%s\r\n\0\r\n%s\r\n%s\r\n' "${_h1}" "${_h1}" "${_h2}" >"${_memc}"
 run_hook "${p}" session-start
 check 'счётчик, NUL и CRLF: три шапки' has "${_cwarn}3, нужна одна."
+check 'счётчик, NUL и CRLF: предупреждений bash нет' hasnt 'warning'
 # после правки инструментом: две шапки — код 2, одна — тишина
 put_counter "${_cfg}" "${p}" "${cfm}${_h1}"$'\n'"Прежнее: (${_h1})"$'\n'
 run_hook "${p}" post-edit "$(ev "${_memc}")"
