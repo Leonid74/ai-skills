@@ -36,11 +36,13 @@ ai-skills/
             └── post-compact-reminder.sh ← SessionStart(compact; startup|clear): напоминание после компакции,
                                             активные задачи списка «СТАРТ» при старте сессии, предупреждение
                                             о формате файлов состояния (список «СТАРТ», счётчик вопросов) и о
-                                            стопке в верхнем блоке HANDOFF (`.dev/`, `.dev_files/`);
+                                            стопке в верхнем блоке HANDOFF (`.dev/`, `.dev_files/`), строка с
+                                            последним номером и открытыми вопросами (`questions/q-NNNN.md`);
                                             PostToolUse(Edit|Write|MultiEdit — post-edit; Bash — post-bash) и
-                                            PostToolUseFailure(Bash): код 2, если файл состояния или HANDOFF изменён
-                                            за время вызова и не по формату (Bash-команды не разбираются — судится
-                                            результат)
+                                            PostToolUseFailure(Bash): код 2, если файл состояния, файл вопроса или
+                                            HANDOFF изменён за время вызова и не по формату, а также при правке
+                                            прежнего счётчика, когда файлы вопросов уже есть (Bash-команды не
+                                            разбираются — судится результат)
 ```
 
 Плагин `andrej-karpathy-skills` подключён как внешний GitHub source
@@ -66,7 +68,7 @@ claude plugin validate ./plugins/dev-toolkit              # plugin.json + ком
 shellcheck -S style -o all plugins/dev-toolkit/hooks/guard-bash.sh plugins/dev-toolkit/hooks/post-compact-reminder.sh
 bash plugins/dev-toolkit/hooks/tests/test-guard-bash.sh
 bash plugins/dev-toolkit/hooks/tests/test-post-compact-reminder.sh
-bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния и стопка HANDOFF; мутации — POST_COMPACT_HOOK=<копия>
+bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF и файлы вопросов; мутации — POST_COMPACT_HOOK=<копия>
 ```
 
 Для workflow-скрипта (`plugins/dev-toolkit/workflows/review-code.js`) — стенд-заглушка; `node --check`
@@ -142,7 +144,10 @@ bash plugins/dev-toolkit/tests/todo/test-todo-compat.sh
 Исключения: headless `claude -p` (опыты со скиллами) — `( ulimit -v 2097152; timeout 300 claude -p … </dev/null )`,
 `node` (стенд workflow-скрипта) — `( ulimit -v 2097152; timeout 120 node … )`, Docker CLI в опытах с одноразовым
 dockerd — `( ulimit -v 2097152; timeout 120 docker … )` (под 1 ГБ `docker` 29.9 падает при старте, 14.11.2026; решение
-владельца 14.11.2026 — ответ «по умолчанию» на вопрос об этом исключении); полный стенд хука
+владельца 14.11.2026 — ответ «по умолчанию» на вопрос об этом исключении), `shellcheck` стенда
+`test-session-start-tasks.sh` — `( ulimit -v 2097152; timeout 120 shellcheck … )` (память `shellcheck` 0.9 растёт быстрее
+длины файла: на 1990 строках — 765 МБ, под 1 ГБ — «out of memory»; опции рантайма в сборке отключены; решение владельца
+29.11.2026 — В-56 (б), вместо выноса раздела 15к в отдельный стенд); полный стенд хука
 `test-guard-bash.sh` (идёт ~4–5 мин) — `( ulimit -v 1048576; timeout 600 bash … )`, драйвер его мутантов — под
 `ulimit -v 1048576`, `timeout 600` на каждый прогон стенда и `timeout 3600` на весь драйвер (решение владельца
 30.10.2026: «если эти параметры достаточны тогда согласен, но если необходимо — их можно увеличить ещё»; до этого
