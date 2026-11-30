@@ -24,6 +24,30 @@ expect() {
   fi
 }
 
+# expect_msg <ожидаемый_код> <подстрока> <текст команды> — код выхода и
+# подстрока первой строки stderr (сообщение правила, без эхо команды): какое
+# правило сработало, какой путь назван. Подстрока с «!» впереди — её в
+# сообщении быть не должно.
+expect_msg() {
+  local _want="$1" _sub="$2" _cmd="$3" _got=0 _err _ok=false
+  _err="$(jq -cn --arg c "${_cmd}" '{tool_input: {command: $c}}' \
+    | bash "${_hook}" 2>&1 > /dev/null)" || _got=$?
+  _err="${_err%%$'\n'*}"
+  if [[ "${_got}" -eq "${_want}" ]]; then
+    if [[ "${_sub:0:1}" == '!' ]]; then
+      [[ "${_err}" == *"${_sub:1}"* ]] || _ok=true
+    else
+      [[ "${_err}" != *"${_sub}"* ]] || _ok=true
+    fi
+  fi
+  if ${_ok}; then
+    _pass=$((_pass + 1))
+  else
+    _fail=$((_fail + 1))
+    printf 'FAIL: ожидался код %s и «%s», получен %s («%s»): %s\n' "${_want}" "${_sub}" "${_got}" "${_err}" "${_cmd}"
+  fi
+}
+
 # --- read-only git: опасные подфлаги (блокировка) ---
 expect 2 'git diff --output=/tmp/x HEAD~1'
 expect 2 'git diff --output /tmp/x HEAD~1'
@@ -1761,6 +1785,227 @@ expect 0 'cp x "$PWD/.git/hooks/pre-commit"'                 # прочая пе
 expect 2 'cat x >| ~/.bashrc'
 expect 2 'cat x 1<> ~/.bashrc'
 expect 0 'sed -n 1,5p ~/.bashrc'
+
+# --- Файлы состояния (2.34.0): запись из Bash — блок; писатели × классы ---
+expect 2 'echo x >> .dev/HANDOFF-t.md'
+expect 2 "printf 'x\\n' > .dev_files/PLAN-t-2026-11-29.md"
+expect 2 $'cat >> .dev/archive/HANDOFF-t-archive.md <<\'EOF\'\nx\nEOF'
+expect 2 "sed -i 's/a/b/' .dev/PLAN-t-2026-11-29.md"
+expect 2 "sed -Ei 's/a/b/' ~/.claude/projects/-p/memory/MEMORY.md"
+expect 2 'echo x >> ~/.claude/projects/-p/memory/autopilot-start.md'
+expect 2 'printf x > ~/.claude/projects/-p/memory/questions/q-0058.md'
+expect 2 "sed -i 's/a/b/' ~/.claude/projects/-p/memory/question-counter.md"
+expect 2 'cp /tmp/x .dev/HANDOFF-t.md'
+expect 2 'mv .dev/HANDOFF-t.md .dev/archive/HANDOFF-t-archive.md'
+expect 2 'cd /x/memory && echo x >> MEMORY.md'
+expect 2 'echo x | tee -a .dev/HANDOFF-t.md'
+expect 2 'install -m 644 /tmp/x .dev/PLAN-t-2026-11-29.md'
+expect 2 'ln -sf /tmp/x .dev/HANDOFF-t.md'
+expect 2 'echo x >> ".dev/HANDOFF-t.md"'
+expect 2 'ls > .dev/HANDOFF-t.md'                                  # и у allowlist правила .env
+expect 2 'git status && echo x >> .dev/HANDOFF-t.md'
+expect 2 'echo x >> .dev/HANDOFF.md'
+expect 2 'echo x >> /home/u/p/.dev/PLAN-t-2026-11-29.md'
+expect 2 "sed --in-place 's/a/b/' .dev/HANDOFF-t.md"
+expect 2 'echo x >> /tmp/../home/u/p/.dev/HANDOFF-t.md'            # .. после /tmp — вне /tmp
+# классы пропусков стража №142 apps-b24 — механика Ф3 их закрывает
+expect 2 'echo x >| .dev/HANDOFF-a.md'
+expect 2 'echo x >& .dev/HANDOFF-a.md'
+expect 2 "sed -e 's/a/b/' -i .dev/HANDOFF-a.md"
+expect 2 "sed -i.bak 's/a/b/' .dev/HANDOFF-a.md"
+expect 2 'if [ -f /tmp/x.new ]; then mv /tmp/x.new .dev/HANDOFF-a.md; fi'
+expect 2 '(cp /tmp/x.md .dev/HANDOFF-a.md)'
+expect 2 'cp /tmp/x.md .dev/HANDOFF-a.md 2>/dev/null'
+expect 2 'cp /tmp/x.md .dev/HANDOFF-a.md # копия'
+# голые имена — каталог задал cd (в этой или прошлой команде)
+expect 2 'cd .dev && echo x >> HANDOFF-t.md'
+expect 2 'echo x >> ./PLAN-t-2026-11-29.md'
+expect 2 'cd .dev && cat HANDOFF-t.md >> archive/HANDOFF-t-archive.md'
+# путь через переменную — по таблице литеральных присваиваний этой команды
+expect 2 'M=/x/memory; echo x >> $M/MEMORY.md'
+expect 2 'D=/home/u/p; echo x >> "$D/.dev/HANDOFF-t.md"'
+expect 2 "M=\"/home/u/.claude/projects/-p/memory\" && sed -i 's/a/b/' \${M}/question-counter.md"
+expect 2 "F=/home/u/.claude/projects/-p/memory/MEMORY.md; sed -i 's/a/b/' \"\$F\""   # путь целиком
+expect 2 'F=.dev/HANDOFF-t.md; cp /tmp/x $F'
+expect 2 'M=$(pwd); M=/home/u/m; echo x >> $M/MEMORY.md'           # последнее присваивание — литерал
+expect 2 'echo x >> $HOME/.claude/projects/-p/memory/MEMORY.md'    # якорь дома — не переменная
+expect 2 'echo x >> ${HOME}/.claude/projects/-p/memory/MEMORY.md'
+# принятые ложные блоки (в корпусе — только опыты хука): cd в /tmp, проза here-doc
+expect 2 'cd /tmp/x && echo x >> HANDOFF-t.md'
+expect 2 $'cat <<\'EOF\'\nстрелка > .dev/HANDOFF-t.md\nEOF'
+# сообщение: своё правило, путь, подставленное значение, подсказка архива; Ф3 — прежнее
+expect_msg 2 'файл состояния' 'echo x >> .dev/HANDOFF-t.md'
+expect_msg 2 'Путь: .dev/HANDOFF-t.md' 'echo x >> .dev/HANDOFF-t.md'
+expect_msg 2 'Путь: $F = /home/u/.claude/projects/-p/memory/MEMORY.md' "F=/home/u/.claude/projects/-p/memory/MEMORY.md; sed -i 's/a/b/' \"\$F\""
+expect_msg 2 'Edit в конец архива' 'cp .dev/HANDOFF-t.md .dev/archive/HANDOFF-t-archive.md'
+expect_msg 2 'путь автозапуска' 'echo x >> ~/.bashrc'
+expect_msg 2 'путь автозапуска' 'echo x >> .git/hooks/HANDOFF-x.md'
+
+# --- Файлы состояния: чтение, копии наружу, фикстуры, иные пути, граница (пропуск) ---
+expect 0 'cat .dev/HANDOFF-t.md'
+expect 0 'grep -n x .dev/PLAN-t-2026-11-29.md ~/.claude/projects/-p/memory/MEMORY.md'
+expect 0 'sed -n 1,5p ~/.claude/projects/-p/memory/autopilot-start.md'
+expect 0 "sed -e 's/x/y/' .dev/PLAN-t-2026-11-29.md"
+expect 0 "sed -i 's/a/b/' f < .dev/HANDOFF-t.md"
+expect 0 'grep x .dev/HANDOFF-t.md > /tmp/out'
+expect 0 'cp .dev/HANDOFF-t.md /tmp/x'
+expect 0 'cp .dev/HANDOFF-t.md .dev/HANDOFF-t.md.bak'
+expect 0 'cd .dev && cat HANDOFF-t.md > /tmp/copy.md'
+expect 0 'printf x > /tmp/t/.dev/HANDOFF-x.md'                      # литерал под /tmp — фикстура
+expect 0 'printf x > /tmp/t/cfg/projects/-p/memory/autopilot-start.md'
+expect 0 'echo x >> ~/.claude/projects/-p/memory/feedback-x.md'
+expect 0 'echo x >> .dev/STATE-t.md'
+expect 0 'echo x >> .dev/sub/HANDOFF-t.md'                          # глубже .dev/<тема>/ — не класс
+expect 0 'echo x >> sub/HANDOFF-t.md'
+expect 0 'echo x >> .dev/PLAN.md'
+expect 0 'echo x >> docs/q-0058.md'
+expect 0 "git commit -m 'echo x >> .dev/HANDOFF-t.md'"                # текст сообщения
+expect 0 'wc -l .dev/HANDOFF-t.md ~/.claude/projects/-p/memory/questions/q-0058.md 2>/dev/null'
+expect 0 'ls .dev/ > /dev/null'
+expect 0 'echo "MEMORY.md -> HANDOFF-x.md"; ls'
+expect 0 "grep -c '^> ' .dev/HANDOFF-a.md"
+expect 0 "awk '\$1 > 3' MEMORY.md"
+expect 0 '(( $(wc -l < .dev/HANDOFF-a.md) > 10 )) && echo long'
+expect 0 'diff <(sed -n 1,5p .dev/HANDOFF-a.md) .dev/archive/HANDOFF-a-archive.md'
+expect 0 "git log --format='%h -> %s' -- MEMORY.md"
+# переменная без литерального присваивания в этой команде — не класс (фикстуры mktemp)
+expect 0 "sed -i s/a/b/ \"\$M/autopilot-start.md\""
+expect 0 'printf x > $M/questions/q-0058.md'
+expect 0 'echo x >> "$D/.dev/HANDOFF-t.md"'
+expect 0 'W=$(mktemp -d); mkdir -p $W/.dev; printf x > $W/.dev/HANDOFF-t.md'
+expect 0 'W=/tmp/abc; printf x > $W/cfg/projects/-p/memory/question-counter.md'   # подстановка до /tmp
+expect 0 'W="/tmp/abc"; printf x > "$W/.dev/HANDOFF-t.md"'          # кавычки значения сняты
+expect 0 'M=/home/u/m; M=$(pwd); echo x >> $M/MEMORY.md'           # последнее присваивание — не литерал
+expect 0 'M=/home/u/m; P=$M/MEMORY.md; echo x >> $P'               # цепочка переменных — граница
+expect 0 't=abc; echo x >> .dev/HANDOFF-$t.md'                     # переменная в имени файла — граница
+# граница (TODO.md): цель — каталог, подстановка $( ), цикл, запись после here-doc с непарной кавычкой
+expect 0 'cp -t .dev/archive /tmp/HANDOFF-t-archive.md'
+expect 0 'cp .dev/HANDOFF-a.md .dev/archive/'
+expect 0 'x=$(echo y > .dev/HANDOFF-t.md)'
+expect 0 "for f in .dev/HANDOFF-*.md; do sed -i 's/a/b/' \$f; done"
+expect 2 $'cat > /tmp/a.md <<\'EOF\'\nтекст без кавычек\nEOF\necho x >> .dev/HANDOFF-a.md'
+expect 0 $'cat > /tmp/a.md <<\'EOF\'\nit\'s a text\nEOF\necho x >> .dev/HANDOFF-a.md'
+
+# --- Файлы состояния: правки по ревью pass=1 xhigh (L1–L24) ---
+# каталог questions в переменной — предфильтр по имени файла вопроса
+expect 2 'Q=/home/u/.claude/projects/-p/memory/questions; printf x > $Q/q-0058.md'
+expect 2 'Q=/home/u/.claude/projects/-p/memory/questions; sed -i s/a/b/ ${Q}/q-0058.md'
+# номер вопроса — как у хука post-compact-reminder.sh: 1…9 цифр, не 0
+expect 2 'printf x > ~/.claude/projects/-p/memory/questions/q-58.md'
+expect 2 'printf x > ~/.claude/projects/-p/memory/questions/q-10000.md'
+expect 0 'printf x > ~/.claude/projects/-p/memory/questions/q-0000.md'
+expect 0 'printf x > ~/.claude/projects/-p/memory/questions/q-1234567890.md'
+expect 0 'printf x > ~/myquestions/q-0058.md'
+# имена памяти внутри .dev/ — копии-улики, не класс
+expect 0 'cp ~/.claude/projects/-p/memory/question-counter.md .dev/state-files-watch/evidence-x/question-counter.md'
+expect 0 'cp /tmp/x .dev/MEMORY.md'
+# таблица — только присваивания оболочки: не аргумент, не префикс команды
+expect 2 'M=/home/u/m; echo M=/tmp/x; echo x >> $M/MEMORY.md'
+expect 2 'M=/home/u/m; M=/tmp/x true; echo x >> $M/MEMORY.md'
+expect 0 'W=/tmp/x; grep W=/home/u/p f; echo x > $W/.dev/HANDOFF-t.md'
+expect 2 'export M=/x/memory; echo x >> $M/MEMORY.md'
+expect 2 'local M=/x/memory; echo x >> $M/MEMORY.md'
+expect 2 'declare -x M=/x/memory; echo x >> $M/MEMORY.md'
+# HOME, присвоенный в этой команде, — значением; вне таблицы — якорь дома
+expect 0 'HOME=/tmp/h; echo x >> $HOME/.claude/projects/-p/memory/MEMORY.md'
+expect 2 'echo x >> $HOME/tmp/x/.dev/HANDOFF-t.md'
+expect_msg 2 '= ~/.claude' 'echo x >> $HOME/.claude/projects/-p/memory/MEMORY.md'
+# нормализация // и /./, и .. внутри /tmp
+expect 2 'D=/home/u/p/.dev/; echo x >> $D/HANDOFF-t.md'
+expect 2 'echo x >> .dev//HANDOFF-t.md'
+expect 2 'echo x >> .dev/./HANDOFF-t.md'
+expect 2 'echo x >> /tmp//../home/u/p/.dev/HANDOFF-t.md'
+expect 2 'echo x >> /tmp/a/../../home/u/p/.dev/HANDOFF-t.md'
+# границы классов: не начало компонента, вложенный каталог, обратная кавычка
+expect 0 'echo x >> x.dev/HANDOFF-t.md'
+expect 0 'echo x >> .dev/HANDOFF-x/y.md'
+expect 0 'echo x >> `pwd`/MEMORY.md'
+# сообщение: без подстановки — без « = », не архив — без подсказки архива
+expect_msg 2 '!= .dev/HANDOFF-t.md' 'echo x >> .dev/HANDOFF-t.md'
+expect_msg 2 '!Edit в конец архива' 'echo x >> .dev/HANDOFF-t.md'
+# путь из обоих классов — сообщение Ф3 (без подсказки Edit/Write) в обеих точках
+expect_msg 2 'путь автозапуска' 'echo x >> .git/hooks/MEMORY.md'
+expect_msg 2 'путь автозапуска' 'cp /tmp/x .git/hooks/MEMORY.md'
+# Ф3 — только при своём предфильтре: посторонний HANDOFF его не включает
+expect 0 "echo x >> ~/\$'\\x2e'bashrc # HANDOFF"
+expect 0 "echo x >> ~/\$'\\x2e'bashrc"
+# путь длиннее PATH_MAX — не класс (время: значение из таблицы не раздувает срезы)
+expect 0 "V=/home/u/$(printf 'a%.0s' {1..4100}); echo x >> \$V/MEMORY.md"
+# маска, которую bash раскрыл бы в файл состояния (в корпусе — sed -i … .dev/HANDOFF*)
+expect 2 "sed -i 's/a/b/' .dev/HANDOFF*"
+expect 2 "sed -i 's/a/b/' .dev/*.md"
+expect 2 "sed -i 's/a/b/' .dev/archive/*"
+expect 2 "sed -i 's/a/b/' HANDOFF-*"
+expect 0 "sed -i 's/a/b/' ~/.claude/projects/-p/memory/*.md"          # маска в памяти — граница
+expect 0 "sed -i 's/a/b/' ~/.claude/projects/-p/memory/questions/q-*.md"
+# маска — по совместимости буквального начала и конца с HANDOFF/PLAN-…md, не шаблоном
+expect 2 "sed -i 's/a/b/' .dev/HANDOFF-topic*.md"
+expect 2 "sed -i 's/a/b/' .dev/PLAN-*-2026-11-29.md"
+expect 2 "cd .dev && sed -i 's/a/b/' archive/*"
+expect 0 "sed -i 's/a/b/' .dev/HANDOFF*.txt"
+expect_msg 2 'Edit в конец архива' "sed -i 's/a/b/' .dev/archive/*"
+expect 2 'echo x > ".dev/*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(*(a))))))))))))))))"; cat .env'   # без шаблона — без экспоненты
+# маска только в каталоге пути — обычные классы
+expect 2 "sed -i 's/a/b/' ~/projects/*/.dev/HANDOFF-x.md"
+expect 2 'echo x >> ~/.claude/projects/*/memory/questions/q-0058.md'
+expect 0 "sed -i 's/a/b/' *.md"                                      # маска без HANDOFF/PLAN- вне .dev
+expect 0 "cat .dev/HANDOFF-a.md; sed -i 's/a/b/' *.md"                # то же при включённом предфильтре
+expect 0 "sed -i 's/a/b/' .dev/notes-*.md"
+expect 0 "sed -i 's/a/b/' .dev/sub/*.md"
+expect 0 'cp .dev/*.md /tmp/bak/'
+# ИМЯ+=… дописывает к прежнему значению
+expect 2 'D=/home/u/p; D+=/.dev; echo x >> $D/HANDOFF-t.md'
+expect 0 'D=.dev; D+=/sub; echo x >> $D/HANDOFF-t.md'
+expect 0 'D+=.dev; echo x >> $D/HANDOFF-t.md'                       # прежнего значения нет — не судится
+expect 2 'D=/home/u/p; D+=/.dev E=1; echo x >> $D/HANDOFF-t.md'      # сегмент из одних присваиваний
+expect 0 'D=.dev; D+=/sub E=1; echo x >> $D/HANDOFF-t.md'
+expect 2 'X+=a M=/x/memory; echo x >> $M/MEMORY.md'
+expect 2 'D=/home/u/p; D+=/.dev 2>/dev/null; echo x >> $D/HANDOFF-t.md'
+expect 2 'readonly M=/x/memory; echo x >> $M/MEMORY.md'
+expect 2 'typeset M=/x/memory; echo x >> $M/MEMORY.md'
+# копия файла вопроса внутри .dev/<тема>/ — улика, не класс
+expect 0 'cp ~/.claude/projects/-p/memory/questions/q-0058.md .dev/w/evidence/questions/q-0058.md'
+# подставленный путь из класса автозапуска — сообщение Ф3
+expect_msg 2 'путь автозапуска' 'T=/home/u/r/.git/hooks; cp /tmp/x $T/MEMORY.md'
+expect 2 'Y=/x/memory A+=x; echo x >> $Y/MEMORY.md'
+expect 2 "D=.dev/; sed -i 's/a/b/' \${D}PLAN-x-2026-11-30.md"             # \${X} перед именем
+expect 2 'M=/x/memory/; echo x >> "${M}MEMORY.md"'
+expect 0 'D=.dev/; echo x >> $DPLAN-x.md'                              # $DPLAN — другая переменная
+expect 0 'cd .dev/sub && echo x >> ../HANDOFF-x.md'                    # .. вне /tmp — граница
+expect 2 'D=/tmp/x; echo x >> $D/HANDOFF-t.md; D=.dev; echo x >> $D/HANDOFF-t.md'   # кэш — по значению переменной
+expect 2 "cd /x/p; sed -i 's/a/b/' archive/*"                         # игла archive/ (без .dev в тексте)
+expect 0 "cp /tmp/x .dev/\$'\\x48'ANDOFF-t.md # .bashrc"              # операнд — правило при своём предфильтре
+expect 0 'cat .dev/HANDOFF-a.md; echo x >> PLAN.md'                   # голое PLAN без дефиса при включённом правиле
+expect 0 "sed -i 's/a/b/' docs/HANDOFF-*"                             # маска с HANDOFF в постороннем каталоге
+expect 2 'M=/home/u/m >M=/tmp/y; echo x >> $M/MEMORY.md'              # цель редиректа в сегменте присваиваний
+# раунд 3 (верификатор правок): пустое слово, пустое значение в кэше, $X не через /, ./archive
+expect 0 "cat .dev/HANDOFF-a.md; sed -i '' -e 's/a/b/' notes.md"      # пустой операнд — не путь, не ошибка
+expect 2 "sed -i '' -e 's/a/b/' .dev/HANDOFF-a.md"
+expect 2 'echo x >> ${D}.dev/HANDOFF-a.md; D=; echo x >> ${D}.dev/HANDOFF-a.md'   # кэш: «нет в таблице» ≠ пусто
+expect 2 'D=/home/u/p/; echo x >> $D.dev/HANDOFF-t.md'
+expect 2 "sed -i 's/a/b/' ./archive/*"
+expect 0 "sed -i 's/a/b/' .dev/HANDOFF-$(printf 'a%.0s' {1..300})*"    # имя длиннее NAME_MAX — не класс
+expect 2 'D=.dev; D+=/sub true; echo x >> $D/HANDOFF-t.md'           # префикс команды — не присваивание
+expect 2 'M=/home/u/m; echo y >M=/tmp/y; echo x >> $M/MEMORY.md'      # цель редиректа — не присваивание
+# голые имена памяти, исключение .dev_files/ и его якорь, голое PLAN без дефиса
+expect 2 'cd /x/memory && echo x >> autopilot-start.md'
+expect 2 'cd /x/memory && echo x >> question-counter.md'
+expect 0 'cp /tmp/x .dev_files/w/MEMORY.md'
+expect 2 'echo x >> x.dev/MEMORY.md'
+expect 0 'echo x >> PLAN.md'
+# ветки масок: .dev_files, ./, archive/ без .dev, голое PLAN-, архивное имя; маска памяти — граница
+expect 2 "sed -i 's/a/b/' .dev_files/HANDOFF*"
+expect 2 "sed -i 's/a/b/' ./HANDOFF*"
+expect 2 "sed -i 's/a/b/' archive/HANDOFF*"
+expect 2 "sed -i 's/a/b/' PLAN-*"
+expect 2 "sed -i 's/a/b/' .dev/archive/*-archive.md"
+expect 0 "sed -i 's/a/b/' ~/.claude/projects/-p/memory/feedback-*.md"
+# Ф3 — только при своём предфильтре и в точке операндов писателя
+expect 0 "cp /tmp/x ~/\$'\\x2e'bashrc # HANDOFF"
+# правило — только при своём предфильтре: слово класса автозапуска его не включает
+expect 0 "echo x >> .dev/\$'\\x48'ANDOFF-t.md # .bashrc"
+# повторённое $V с длинным значением судится один раз (время)
+expect 0 "V=/home/u/$(printf 'a%.0s' {1..4000})/*; tee \$V $(printf '\$V %.0s' {1..2000}) < /dev/null # PLAN-"
 
 # --- регрессия существующих правил ---
 expect 2 'rm -rf /home/x'
