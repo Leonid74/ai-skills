@@ -2163,9 +2163,10 @@ sl_start_vectors() {
   put_mem "${p}" "$(sl_line 300 aa); PR - [#121](https://x/1)- [Задача](project-x.md) — w"
   run_hook "${p}" session-start
   check "15л ${_w}: склейка после «- » через пробел — сигнал склейки" has "${_sl_label}${_sl_glue}"
-  # время признака (ревью 2, Q2): 32 700 × «](» и 32 700 × «- » — быстрее 3 с под каждым awk (было: mawk 28 с)
+  # время признака (ревью 2, Q2): 32 700 × «](» и 32 700 × «- » — быстрее 3 с под каждым awk (было: mawk 28 с);
+  # повторы — после пробела: склейки нет, цикл признака проходит все куски (вплотную — выход на первом, ревью 3)
   for _gl in '](' '- '; do
-    put_mem "${p}" "$(sl_line 300 aa)$(printf "%.0s${_gl}" $(seq 1 32700))"
+    put_mem "${p}" "$(sl_line 300 aa) $(printf "%.0s${_gl}" $(seq 1 32700))"
     _t0="${EPOCHREALTIME/./}"
     run_hook "${p}" session-start
     _t1="${EPOCHREALTIME/./}"
