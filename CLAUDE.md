@@ -35,12 +35,15 @@ ai-skills/
             ├── notify-sound.sh  ← Notification/Stop: звуковое уведомление
             └── post-compact-reminder.sh ← SessionStart(compact; startup|clear): напоминание после компакции,
                                             активные задачи списка «СТАРТ» при старте сессии, предупреждение
-                                            о формате файлов состояния (список «СТАРТ», счётчик вопросов) и о
+                                            о формате файлов состояния (список «СТАРТ», счётчик вопросов, строка
+                                            «СТАРТ» в `MEMORY.md` длиннее 100 + 400 байт на тему или
+                                            склеенная со следующим пунктом индекса) и о
                                             стопке в верхнем блоке HANDOFF (`.dev/`, `.dev_files/`), строка с
                                             последним номером и открытыми вопросами (`questions/q-NNNN.md`);
                                             PostToolUse(Edit|Write|MultiEdit — post-edit; Bash — post-bash) и
-                                            PostToolUseFailure(Bash): код 2, если файл состояния, файл вопроса или
-                                            HANDOFF изменён за время вызова и не по формату, а также при правке
+                                            PostToolUseFailure(Bash): код 2, если файл состояния, файл вопроса,
+                                            `MEMORY.md` (после Bash — только при списке) или HANDOFF изменён за
+                                            время вызова и не по формату, а также при правке
                                             прежнего счётчика, когда файлы вопросов уже есть (Bash-команды не
                                             разбираются — судится результат)
 ```
@@ -68,7 +71,7 @@ claude plugin validate ./plugins/dev-toolkit              # plugin.json + ком
 shellcheck -S style -o all plugins/dev-toolkit/hooks/guard-bash.sh plugins/dev-toolkit/hooks/post-compact-reminder.sh
 bash plugins/dev-toolkit/hooks/tests/test-guard-bash.sh
 bash plugins/dev-toolkit/hooks/tests/test-post-compact-reminder.sh
-bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF и файлы вопросов; мутации — POST_COMPACT_HOOK=<копия>
+bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF, файлы вопросов и строка «СТАРТ» в MEMORY.md (раздел 15л — и под gawk/mawk/busybox awk); мутации — POST_COMPACT_HOOK=<копия>
 ```
 
 Для workflow-скрипта (`plugins/dev-toolkit/workflows/review-code.js`) — стенд-заглушка; `node --check`
