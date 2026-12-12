@@ -141,8 +141,9 @@
 # первого заголовка ATX со словами «ТЕКУЩЕЕ СОСТОЯНИЕ» заглавными (маркер
 # шаблона шага 4 скилла autopilot) до следующего заголовка любого уровня, в
 # первых 64 КБ; заголовки и метки внутри оград кода (CommonMark) не в счёт.
-# Стопка — пунктов с меткой времени в начале (дата ГГГГ-ММ-ДД или время ЧЧ:ММ,
-# жирный и «~» — по желанию) две и больше или блок больше 12 288 байт. Охват —
+# Стопка — пунктов с меткой времени в начале (дата ГГГГ-ММ-ДД, время ЧЧ:ММ или,
+# с 2.37.0, короткая дата ДД.ММ / ДД.ММ.ГГГГ; жирный и «~» — по желанию) две и
+# больше или блок больше 12 288 байт. Охват —
 # HANDOFF*.md в .dev/ и .dev_files/ без вложенных каталогов, обычный файл, имя из
 # allowlist, не под git — по физическому пути файла и только после
 # сработавшего признака (handoff_judgeable: git — только в физическом корне
@@ -154,7 +155,10 @@
 # компакции — предупреждение (до 3 имён, остаток числом), после правки и после
 # Bash-вызова — код 2 только по меткам: размер там не судится (замена большого
 # блока несколькими Edit давала бы сигнал на каждом); событие Bash без
-# duration_ms HANDOFF не судит. Из файла выводятся только имя и числа.
+# duration_ms HANDOFF не судит. С 2.37.0 после правки и после Bash-вызова —
+# ещё метка пункта «Время» верхнего блока из будущего, а после правки — замена
+# существующего HANDOFF инструментом Write (при любом заголовке, кроме файла с
+# NUL). Из файла выводятся только имя, числа и метки времени.
 #
 # Режим post-edit (PostToolUse). Из JSON события берётся tool_input.file_path;
 # имя HANDOFF*.md — суд HANDOFF (выше), если путь — тот же файл, что
@@ -166,12 +170,14 @@
 # формату и правка замороженного счётчика — причина в stderr и код 2: Claude
 # Code передаёт её модели (правка уже сделана). Размер в этом режиме судится
 # только у файла вопроса (у MEMORY.md — длина строки «СТАРТ», не файла). С
-# 2.37.0 здесь же — метка времени из будущего (scan_future: только места шага 4,
-# где метку ставят по часам; позже часов больше чем на fut_slack секунд) у
-# HANDOFF, списка, MEMORY.md и файла вопроса, и замена существующего HANDOFF
-# инструментом Write (write_update: tool_response.type события). В режиме
-# post-bash метка из будущего судится только при окне duration_ms; старт и
-# компакция её не судят.
+# 2.37.0 здесь же — метка времени из будущего (позже часов fut_clock больше чем
+# на fut_slack секунд) там, где её ставят по часам и где файл уже разбирается:
+# пункт «Время» верхнего блока HANDOFF (scan_handoff), первая метка строки задачи
+# списка «СТАРТ» (scan_list), строки «- Выдан:» и «Статус: закрыт» файла вопроса
+# (judge_question, окно 16 КБ); MEMORY.md меток не судит (В-95 (а)). И замена
+# существующего HANDOFF инструментом Write (write_update: tool_response.type
+# события). В режиме post-bash метка из будущего судится только при окне
+# duration_ms, по файлам вопросов — одной сводкой; старт и компакция её не судят.
 #
 # Режим post-bash (PostToolUse и PostToolUseFailure на Bash: команда с
 # ненулевым кодом даёт второе событие вместо первого). Текст команды не
@@ -475,6 +481,8 @@ scan_list() {
   bad=0
   unclosed=0
   shown=()
+  # Первая метка каждой строки задачи (2.37.0) — для суда метки из будущего.
+  list_times=()
   while IFS= read -r line || [[ -n "${line}" ]]; do
     # Файл с CRLF: один «\r» в конце строки — не часть строки.
     line="${line%$'\r'}"
@@ -501,6 +509,8 @@ scan_list() {
       rest="${line#- }"
       topic="${rest%% — *}"
       if [[ "${rest#"${topic}"}" == ' — ветка '* ]]; then
+        ((${#list_times[@]} < fut_cap)) && [[ "${rest}" =~ ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z) ]] &&
+          list_times+=("${BASH_REMATCH[1]}")
         if [[ "${topic}" =~ ${topic_re} ]] && ((${#topic} <= 64)); then
           valid=$((valid + 1))
           ((${#shown[@]} < 5)) && shown+=("${topic}")
@@ -747,6 +757,10 @@ judge_question() {
   local f="$1" name="${1##*/}" v=0 qn=0 canon size r why=''
   local nul hn sc sk ac ae extra
   q_why=''
+  # Метки «- Выдан:» и «Статус: закрыт» (2.37.0) — наружу для суда метки из
+  # будущего; пусто, если файл не судится (иначе в цикле post_bash метки прошлого
+  # файла достались бы следующему).
+  q_times=''
   # Не читается (права, исчез между find и чтением) — не текст для суда: пустой
   # разбор дал бы ложные причины. Это ранний выход; от гонки (файл исчез после
   # проверки) держит дескриптор ниже.
@@ -768,7 +782,8 @@ judge_question() {
       printf '2 0 0 0 0 0 0'
       exit 0
     }
-    first=1 fm=0 seen=0 hn=0 sc=0 sk=0 ac=0 ae=0 extra=0
+    first=1 fm=0 seen=0 hn=0 sc=0 sk=0 ac=0 ae=0 extra=0 times='' tn=0
+    qt_re='^(-[[:blank:]]Выдан:[[:blank:]]*|Статус:[[:blank:]]закрыт[[:blank:]]+)([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z)'
     while IFS= read -r line || [[ -n "${line}" ]]; do
       line="${line%$'\r'}"
       if ((first)); then
@@ -789,6 +804,10 @@ judge_question() {
         continue
       fi
       [[ "${line}" == '# В-'* ]] && extra=$((extra + 1))
+      if ((tn < fut_cap)) && [[ "${line}" =~ ${qt_re} ]]; then
+        times+=" ${BASH_REMATCH[2]}"
+        tn=$((tn + 1))
+      fi
       if [[ "${line}" == 'Статус: '* ]]; then
         sc=$((sc + 1))
         w="${line#Статус: }"
@@ -806,9 +825,10 @@ judge_question() {
         [[ "${t}" =~ ^[[:space:]]*$ ]] && ae=1
       fi
     done < <(head -c 16384 <&3 2>/dev/null || true)
-    printf '0 %d %d %d %d %d %d' "${hn}" "${sc}" "${sk}" "${ac}" "${ae}" "${extra}"
+    printf '0 %d %d %d %d %d %d%s' "${hn}" "${sc}" "${sk}" "${ac}" "${ae}" "${extra}" "${times}"
   )"
-  read -r nul hn sc sk ac ae extra <<<"${r}"
+  read -r nul hn sc sk ac ae extra q_times <<<"${r}"
+  [[ "${nul}" == 0 ]] || q_times=''
   [[ "${nul}" == 0 ]] || return 0
   # Имя по образцу: номер с нулями слева до четырёх цифр, не 0. Номера нет (имя
   # q-0000.md, 10 и больше цифр) — причина только «имя»: сверять заголовок не с
@@ -919,10 +939,15 @@ post_tail_glue='Исправь тем же шагом инструментом E
 handoff_tail_start='Назови это пользователю; HANDOFF своей задачи приведи к одному блоку при ближайшем сохранении (прежние снимки — дословно в архив), чужой — только по его слову.'
 handoff_tail_compact='Назови это в итоге; HANDOFF своей задачи приведи к одному блоку при ближайшем сохранении (прежние снимки — дословно в архив), чужой без слова пользователя не трогай.'
 post_tail_handoff='Внесённое этим вызовом перенеси в сам блок тем же шагом инструментом Edit — пунктом с меткой на место устаревшего; HANDOFF своей задачи приведи к одному блоку (прежние снимки — дословно в архив); переносишь блок по шагам — продолжай, сигнал повторится, пока перенос не закончен; HANDOFF чужой задачи или этот вызов файл не писал — не трогай, назови пользователю.'
-# Метка времени из будущего (2.37.0): правило (зеркало шага 4 скилла autopilot) и
-# хвост. Суд абсолютный — чужая метка тоже даст сигнал; хвост это называет.
+# Метка времени из будущего (2.37.0): правило и хвост. Правило — без ссылки на шаг
+# 4 скилла autopilot: там «по часам» записано только для файла вопроса. Суд
+# абсолютный — чужая метка тоже даст сигнал; хвост это называет.
 # shellcheck disable=SC2016
-fut_rule='Метку времени в файлах состояния берут из вывода отдельного вызова `date -u +%FT%RZ`, сделанного до правок, а не на глаз (шаг 4 скилла `autopilot`).'
+fut_rule='Метку времени в файлах состояния берут из вывода отдельного вызова `date -u +%FT%RZ`, сделанного до правок, а не на глаз.'
+# Часы (fut_clock), разборы меток (scan_list, judge_question) — глобальные.
+fut_now=''
+list_times=()
+q_times=''
 post_tail_fut='Внесённую этим вызовом метку исправь тем же шагом инструментом Edit на время по часам; метку чужой строки или файла, который этот вызов не писал, не трогай — назови пользователю.'
 # Запас на расхождение часов и округление до минуты, секунд; потолок меток на файл.
 fut_slack=120
@@ -1117,14 +1142,18 @@ scan_handoff() {
     head_re='^ {0,3}#{1,6}([[:blank:]]|$)'
     open_re='^ {0,3}(`{3,}|~{3,})(.*)$'
     close_re='^ {0,3}(`{3,}|~{3,})[[:space:]]*$'
-    st=0 bytes=0 stamps=0 total=0 ended=0 fch='' flen=0 last=0
+    # Пункт «Время» шага 4 (и жирный) с меткой сразу после слова (2.37.0): метки
+    # копятся в times — их судит judge_handoff (метка из будущего). Кириллица под
+    # локалью C сравнивается побайтно.
+    time_re='^-[[:blank:]](\*\*)?Время:(\*\*)?[[:blank:]]*([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z)'
+    st=0 bytes=0 stamps=0 total=0 ended=0 fch='' flen=0 last=0 times='' tn=0
     # NUL в первых 64 КБ — файл не текст, не судится: read выбрасывает NUL и не
     # считает их ни в -n, ни в ${#line}, так что окно по total на таком файле
     # не держится (разреженный файл читался бы целиком). Проба с разделителем
     # NUL останавливается на первом NUL или на 65 536 байтах; без NUL в этих
     # байтах цикл ниже за байт 65 536 не выйдет.
     if IFS= read -r -d '' -n 65536 line 2>/dev/null <"$1" && ((${#line} < 65536)); then
-      printf '0 0 0 0'
+      printf '0 0 0 0 1'
       exit 0
     fi
     while ((total < 65536)); do
@@ -1171,16 +1200,23 @@ scan_handoff() {
       if ((st)); then
         bytes=$((bytes + n))
         ((!fl)) && [[ "${line}" =~ ${stamp_re} ]] && stamps=$((stamps + 1))
+        # Предфильтр шаблоном (дешевле регекса на каждой строке «- …»).
+        if ((!fl && tn < fut_cap)) && [[ "${line}" == -[[:blank:]]*Время:* && "${line}" =~ ${time_re} ]]; then
+          times+=" ${BASH_REMATCH[3]}"
+          tn=$((tn + 1))
+        fi
       fi
       ((last)) && break
     done 2>/dev/null <"$1"
     # Блок дошёл до конца прочитанного, а прочитано всё окно — файл длиннее.
     more=0
     ((st && !ended && total >= 65536)) && more=1
-    printf '%d %d %d %d' "${st}" "${bytes}" "${stamps}" "${more}"
+    printf '%d %d %d %d 0%s' "${st}" "${bytes}" "${stamps}" "${more}" "${times}"
   )"
-  read -r hs_found hs_bytes hs_stamps hs_more <<<"${r}"
+  # Пятое поле — 1, если файл не текст (NUL); остаток строки — метки «Время».
+  read -r hs_found hs_bytes hs_stamps hs_more hs_nul hs_times <<<"${r}"
   [[ "${hs_found}" =~ ^[01]$ ]] || hs_found=0
+  [[ "${hs_nul}" =~ ^[01]$ ]] || hs_nul=1
   return 0
 }
 
@@ -1206,7 +1242,7 @@ handoff_parts() {
 # числа. Возвращает 0.
 handoff_warn() {
   local path f n=0 parts tail
-  local hs_found hs_bytes hs_stamps hs_more
+  local hs_found hs_bytes hs_stamps hs_more hs_nul hs_times
   local lines=()
   work_files
   for path in "${wfiles[@]}"; do
@@ -1235,16 +1271,38 @@ handoff_warn() {
 }
 
 # Суд над HANDOFF после вызова инструмента: $1 — файл, $2 — путь от корня
-# проекта (прошёл allowlist), $3 — добавка (пусто или фраза о Bash). Стопка по
-# меткам — строка причины дописывается в signal. Возвращает 0.
+# проекта (прошёл allowlist), $3 — добавка (пусто или фраза о Bash), $4 — 1, если
+# событие — Write поверх существующего файла (только post-edit). Три признака,
+# каждый — своя строка причины в signal: стопка по меткам и метка «Время» из
+# будущего (2.37.0) — при заголовке блока; Write поверх файла (2.37.0) — при любом
+# заголовке (охват плана: каталог, имя, git, архив), кроме файла с NUL (не текст).
+# «Не под git» (handoff_judgeable, процесс git) — один раз и только после
+# сработавшего признака. Возвращает 0.
 judge_handoff() {
-  local parts hs_found hs_bytes hs_stamps hs_more
+  local parts hs_found hs_bytes hs_stamps hs_more hs_nul hs_times j=''
+  local fut_n fut_s fut_d
   scan_handoff "$1"
-  ((hs_found)) || return 0
-  handoff_parts 0
-  [[ -n "${parts}" ]] || return 0
-  handoff_judgeable "$1" || return 0
-  signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: верхний блок «${handoff_head}» растёт стопкой записей — ${parts}. ${handoff_rule}${3:+ $3} ${post_tail_handoff}"
+  ((hs_nul)) && return 0
+  if ((hs_found)); then
+    handoff_parts 0
+    if [[ -n "${parts}" ]]; then
+      handoff_judgeable "$1" || return 0
+      j=1
+      signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: верхний блок «${handoff_head}» растёт стопкой записей — ${parts}. ${handoff_rule}${3:+ $3} ${post_tail_handoff}"
+    fi
+    # Метки «Время» — словами строки (без кавычек): в них только цифры и «-:TZ».
+    # shellcheck disable=SC2086
+    fut_scan ${hs_times}
+    if ((fut_n)); then
+      [[ -n "${j}" ]] || { handoff_judgeable "$1" || return 0; }
+      j=1
+      fut_signal "HANDOFF \`$2\`" "$3"
+    fi
+  fi
+  if [[ "${4-}" == 1 ]]; then
+    [[ -n "${j}" ]] || { handoff_judgeable "$1" || return 0; }
+    signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: файл заменён целиком инструментом Write. ${handoff_write_rule} ${post_tail_write}"
+  fi
   return 0
 }
 
@@ -1319,92 +1377,95 @@ stamp_epoch() {
   return 0
 }
 
-# Метки времени из будущего (2.37.0) в файле состояния $1 вида $2 (handoff | list
-# | mem | q) — только там, где шаг 4 скилла autopilot ставит метку по часам:
-# HANDOFF — пункт «- Время:» (и жирный «- **Время:**»), первая метка после слова;
-# список «СТАРТ» — строки задач «- <тема> — ветка …»; MEMORY.md — метка темы
-# «<тема> <метка>:» в строке «СТАРТ»; файл вопроса — «- Выдан:» и «Статус:
-# закрыт». Метки событий, PLAN и архивы не судятся (там бывают плановые даты).
-# Первые 64 КБ, не больше fut_cap меток. Заполняет fut_n (меток позже часов
-# больше чем на fut_slack секунд), fut_s (первая такая) и fut_d (её опережение,
-# минут). Возвращает 0.
-scan_future() {
-  local line rest t s now k=0 fut_t
-  local iso='([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})Z'
-  local one='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z'
-  local h_re="^-[[:space:]](\\*\\*)?Время:(\\*\\*)?[[:space:]]*(${one})"
-  local q_re="^(-[[:space:]]Выдан:[[:space:]]*|Статус:[[:space:]]закрыт[[:space:]]+)(${one})"
-  local m_re="[[:space:]][A-Za-z0-9._+-]+[[:space:]](${one}):"
-  local s_re='^-[[:space:]]\[[^]]*\]\(autopilot-start\.md\)'
-  fut_n=0
-  fut_s=''
-  fut_d=0
-  printf -v now '%(%s)T' -1
-  while IFS= read -r line || [[ -n "${line}" ]]; do
-    rest=''
-    case "$2" in
-      handoff) [[ "${line}" =~ ${h_re} ]] && rest="${BASH_REMATCH[3]}" ;;
-      list) [[ "${line}" == '- '*' — ветка'* ]] && rest="${line}" ;;
-      q) [[ "${line}" =~ ${q_re} ]] && rest="${BASH_REMATCH[2]}" ;;
-      mem)
-        [[ "${line}" =~ ${s_re} ]] || continue
-        t="${line}"
-        while ((k < fut_cap)) && [[ "${t}" =~ ${m_re} ]]; do
-          rest+=" ${BASH_REMATCH[1]}"
-          t="${t#*"${BASH_REMATCH[0]}"}"
-          k=$((k + 1))
-        done
-        ;;
-      *) return 0 ;;
-    esac
-    while [[ -n "${rest}" ]] && ((k < fut_cap)) && [[ "${rest}" =~ ${iso} ]]; do
-      s="${BASH_REMATCH[0]}"
-      rest="${rest#*"${s}"}"
-      k=$((k + 1))
-      stamp_epoch "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" || continue
-      ((fut_t - now > fut_slack)) || continue
-      fut_n=$((fut_n + 1))
-      ((fut_n == 1)) && fut_s="${s}" && fut_d=$(((fut_t - now) / 60))
-    done
-    # Строка «СТАРТ» в MEMORY.md судится только первая (как у scan_start).
-    [[ "$2" == mem ]] && break
-    ((k < fut_cap)) || break
-  done < <(head -c 65536 -- "$1" 2>/dev/null || true)
+# Часы для меток из будущего (2.37.0) — один раз на вызов хука, в fut_now (секунды
+# UTC): встроенный printf, а где его формата нет (bash < 4.2) — один вызов
+# `date -u +%s`; не число и тогда — пусто: метки из будущего не судятся (fail-open:
+# пустое «сейчас» сделало бы будущим любую метку). Возвращает 0.
+fut_clock() {
+  printf -v fut_now '%(%s)T' -1 2>/dev/null || fut_now=''
+  [[ "${fut_now}" =~ ^[0-9]+$ ]] || fut_now="$(date -u +%s 2>/dev/null)" || fut_now=''
+  [[ "${fut_now}" =~ ^[0-9]+$ ]] || fut_now=''
   return 0
 }
 
-# Текущее время UTC в форме метки шага 4 — в now_iso (встроенный printf, пояс —
-# локальный экспортируемый TZ: после выхода прежний пояс возвращается сам).
-now_utc() {
-  local -x TZ=UTC0
-  printf -v now_iso '%(%Y-%m-%dT%H:%MZ)T' -1
+# Метка $1 вида «ГГГГ-ММ-ДДTЧЧ:ММZ» позже fut_now больше чем на fut_slack секунд —
+# код 0, опережение в минутах — в fut_d; иначе (или часов нет) — 1.
+fut_stamp() {
+  local fut_t
+  [[ -n "${fut_now}" && "$1" =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})Z$ ]] || return 1
+  stamp_epoch "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" || return 1
+  ((fut_t - fut_now > fut_slack)) || return 1
+  fut_d=$(((fut_t - fut_now) / 60))
+  return 0
 }
 
-# Суд меток из будущего: $1 — файл, $2 — вид (scan_future), $3 — название файла в
-# сигнале, $4 — добавка (пусто или фраза о Bash). HANDOFF под git не судится, как
-# стопка (git — только при найденной метке). Строка причины дописывается в
-# signal. Возвращает 0.
-fut_judge() {
-  local fut_n fut_s fut_d now_iso more=''
-  scan_future "$1" "$2"
-  ((fut_n)) || return 0
-  if [[ "$2" == handoff ]]; then
-    handoff_judgeable "$1" || return 0
-  fi
+# Метки из будущего среди $@ (не больше fut_cap): fut_n — сколько, fut_s — первая,
+# fut_d — её опережение, минут. Метки берут разборы файлов (scan_handoff — пункты
+# «Время» верхнего блока, judge_question — «- Выдан:» и «Статус: закрыт», scan_list
+# — строка задачи): отдельного прохода по файлу нет (В-95 (а)).
+fut_scan() {
+  local s d=0 k=0
+  fut_n=0
+  fut_s=''
+  for s in "$@"; do
+    ((k < fut_cap)) || break
+    k=$((k + 1))
+    fut_stamp "${s}" || continue
+    fut_n=$((fut_n + 1))
+    ((fut_n == 1)) && fut_s="${s}" && d="${fut_d}"
+  done
+  fut_d="${d}"
+  return 0
+}
+
+# Текущее время UTC в форме метки шага 4 — в now_iso: встроенный printf с
+# локальным экспортируемым TZ (после выхода прежний пояс возвращается сам), где его
+# формата нет — `date -u`.
+now_utc() {
+  local -x TZ=UTC0
+  printf -v now_iso '%(%Y-%m-%dT%H:%MZ)T' -1 2>/dev/null || now_iso=''
+  [[ -n "${now_iso}" ]] || now_iso="$(date -u +%FT%RZ 2>/dev/null)" || now_iso='?'
+  return 0
+}
+
+# Сигнал о метках из будущего по результату fut_scan: $1 — название файла, $2 —
+# добавка (пусто или фраза о Bash). Дописывает строку в signal. Возвращает 0.
+fut_signal() {
+  local now_iso more=''
   now_utc
   ((fut_n > 1)) && more="; таких меток — ${fut_n}"
-  signal+="${signal:+$'\n'}${post_head}$3 после него: метка времени из будущего — ${fut_s} (часы — ${now_iso}, впереди на ${fut_d} мин${more}). ${fut_rule}${4:+ $4} ${post_tail_fut}"
+  signal+="${signal:+$'\n'}${post_head}$1 после него: метка времени из будущего — ${fut_s} (часы — ${now_iso}, впереди на ${fut_d} мин${more}). ${fut_rule}${2:+ $2} ${post_tail_fut}"
+  return 0
+}
+
+# Сводка о метках из будущего по файлам вопросов после Bash-вызова: $1 — добавка,
+# $2… — тройки «имя метка минуты[; меток — N]». Один файл — строка, как после
+# правки; несколько — строка на файл, правило и хвост один раз (как q_signal, В-52
+# (г)). Возвращает 0.
+fut_q_signal() {
+  local extra="$1" now_iso body=''
+  shift
+  (($# >= 3)) || return 0
+  now_utc
+  if (($# == 3)); then
+    signal+="${signal:+$'\n'}${post_head}Файл вопроса \`${q_dir}/$1\` (в памяти проекта) после него: метка времени из будущего — $2 (часы — ${now_iso}, впереди на $3 мин). ${fut_rule}${extra:+ ${extra}} ${post_tail_fut}"
+    return 0
+  fi
+  printf -v body -- "\n- \`${q_dir}/%s\`: %s (впереди на %s мин)." "$@"
+  signal+="${signal:+$'\n'}${post_head}Файлы вопросов (в памяти проекта) после него: метка времени из будущего — $(($# / 3)) (часы — ${now_iso}):${body}"$'\n'"${fut_rule}${extra:+ ${extra}} ${post_tail_fut}"
   return 0
 }
 
 # Событие — Write поверх существующего файла (2.37.0): tool_name «Write» и
 # tool_response.type «update». Тип — первый ключ tool_response после tool_input
 # с полным текстом файла (форма снята на Claude Code 2.1.346): он в первых 64 КБ
-# события, пока текст меньше ~63 КБ; иначе — по хвосту события, где у создания
-# стоит `"originalFile":null,"userModified":`. Ни одна из этих подстрок не может
-# стоять внутри строки JSON — кавычки там экранированы. Сравнение — в подоболочке
-# с локалью C: голова и хвост события режутся по байтам, и неполный
-# UTF-8-символ на стыке не должен мешать поиску. Код 0 — перезапись.
+# события, пока текст меньше ~63 КБ; иначе — по хвосту события (последние 4096
+# байт головы и остатка вместе, как у duration_ms в post_bash): у создания там
+# стоит `"originalFile":null,"userModified":`, иначе — перезапись (форма хвоста
+# изменится — у создания HANDOFF с текстом больше ~63 КБ возможен ложный сигнал;
+# граница в README). Ни одна из этих подстрок не может стоять внутри строки JSON —
+# кавычки там экранированы. Подоболочка с локалью C: голова и хвост режутся по
+# байтам. Код 0 — перезапись.
 write_update() {
   (
     LC_ALL=C
@@ -1416,7 +1477,9 @@ write_update() {
       exit
     fi
     [[ -n "${event_tail}" ]] || exit 1
-    [[ "${event_tail}" != *'"originalFile":null,"userModified":'* ]]
+    buf="${event}${event_tail}"
+    ((${#buf} > 4096)) && buf="${buf: -4096}"
+    [[ "${buf}" != *'"originalFile":null,"userModified":'* ]]
   )
 }
 
@@ -1424,7 +1487,7 @@ write_update() {
 # Код 2 и причина в stderr — только если правленый файл и есть файл состояния
 # этого проекта и он не по формату; иначе 0 без вывода.
 post_edit() {
-  local fp name dir f sub qn signal='' q_why=''
+  local fp name dir f sub qn signal='' q_why='' w=0 fut_n=0 fut_s='' fut_d=0
   # Путь — строка JSON без кавычек и «\» внутри (иной путь не проверяется).
   local path_re='"file_path"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
   [[ "${event}" =~ ${path_re} ]] || return 0
@@ -1439,11 +1502,9 @@ post_edit() {
     for sub in .dev .dev_files; do
       f="${project}/${sub}/${name}"
       [[ -f "${f}" && ! -L "${f}" && "${fp}" -ef "${f}" ]] || continue
-      judge_handoff "${f}" "${sub}/${name}" ''
-      fut_judge "${f}" handoff "HANDOFF \`${sub}/${name}\`" ''
-      if write_update && handoff_judgeable "${f}"; then
-        signal+="${signal:+$'\n'}${post_head}HANDOFF \`${sub}/${name}\` после него: файл заменён целиком инструментом Write. ${handoff_write_rule} ${post_tail_write}"
-      fi
+      w=0
+      write_update && w=1
+      judge_handoff "${f}" "${sub}/${name}" '' "${w}"
       break
     done
     [[ -n "${signal}" ]] || return 0
@@ -1460,7 +1521,9 @@ post_edit() {
     [[ -d "${dir}" && ! -L "${dir}" && -f "${f}" && ! -L "${f}" && "${fp}" -ef "${f}" ]] || return 0
     judge_question "${f}"
     [[ -n "${q_why}" ]] && q_signal '' "${name}" "${q_why}"
-    fut_judge "${f}" q "Файл вопроса \`${q_dir}/${name}\` (в памяти проекта)" ''
+    # shellcheck disable=SC2086  # метки — словами: в них только цифры и «-:TZ»
+    fut_scan ${q_times}
+    ((fut_n)) && fut_signal "Файл вопроса \`${q_dir}/${name}\` (в памяти проекта)" ''
     [[ -n "${signal}" ]] || return 0
     printf '%s\n' "${signal}" >&2
     return 2
@@ -1472,11 +1535,12 @@ post_edit() {
   [[ -f "${f}" && ! -L "${f}" ]] || return 0
   [[ "${fp}" -ef "${f}" ]] || return 0
   judge "${name}" "${f}" '' 1
-  case "${name}" in
-    "${list_name}") fut_judge "${f}" list "${list_label}" '' ;;
-    "${mem_name}") fut_judge "${f}" mem "${sl_label}" '' ;;
-    *) ;;
-  esac
+  # Метка строки задачи списка из будущего (2.37.0): list_times заполнил scan_list
+  # внутри judge. MEMORY.md меток не судит (В-95 (а)).
+  if [[ "${name}" == "${list_name}" ]]; then
+    fut_scan "${list_times[@]}"
+    ((fut_n)) && fut_signal "${list_label}" ''
+  fi
   [[ -n "${signal}" ]] || return 0
   printf '%s\n' "${signal}" >&2
   return 2
@@ -1487,7 +1551,7 @@ post_edit() {
 # вывода.
 post_bash() {
   local dir dur='' win='' now name f i rel nm qn qd='' signal='' q_why=''
-  local names=() files=() cts=() hfiles=() hrels=() qbad=()
+  local names=() files=() cts=() hfiles=() hrels=() qbad=() qfut=() fut_n=0 fut_s='' fut_d=0
   # Ключ верхнего уровня: кавычка перед именем не экранирована (внутри строки
   # JSON — вывода команды — она была бы «\"»). Длиннее 9 цифр — не берётся.
   local dur_re=',[[:space:]]*"duration_ms"[[:space:]]*:[[:space:]]*([0-9]{1,9})([^0-9]|$)'
@@ -1580,11 +1644,10 @@ post_bash() {
       judge "${names[i]}" "${files[i]}" "${post_bash_note}" 1
       # Метки из будущего — только при окне: без него метка из прошлой записи
       # давала бы сигнал на каждом Bash-вызове, пока не уйдёт в прошлое.
-      case "${names[i]}" in
-        "${list_name}") fut_judge "${files[i]}" list "${list_label}" "${post_bash_note}" ;;
-        "${mem_name}") fut_judge "${files[i]}" mem "${sl_label}" "${post_bash_note}" ;;
-        *) ;;
-      esac
+      if [[ "${names[i]}" == "${list_name}" ]]; then
+        fut_scan "${list_times[@]}"
+        ((fut_n)) && fut_signal "${list_label}" "${post_bash_note}"
+      fi
     else
       judge "${names[i]}" "${files[i]}" "${post_bash_note}" 0
     fi
@@ -1599,7 +1662,6 @@ post_bash() {
     ((10#${nm} >= now - win)) || continue
     [[ "${hrels[i]##*/}" =~ ${name_re} ]] || continue
     judge_handoff "${hfiles[i]}" "${hrels[i]}" "${post_bash_note}"
-    fut_judge "${hfiles[i]}" handoff "HANDOFF \`${hrels[i]}\`" "${post_bash_note}"
   done
   # Файлы вопросов, изменённые за время вызова (только при окне: без него qd
   # пуст). Один find: ctime сверяет он сам (-newerct — строго новее границы окна;
@@ -1610,9 +1672,12 @@ post_bash() {
       q_like "${name}" || continue
       judge_question "${qd}/${name}"
       [[ -n "${q_why}" ]] && qbad+=("${name}" "${q_why}")
-      fut_judge "${qd}/${name}" q "Файл вопроса \`${q_dir}/${name}\` (в памяти проекта)" "${post_bash_note}"
+      # shellcheck disable=SC2086  # метки — словами: в них только цифры и «-:TZ»
+      fut_scan ${q_times}
+      ((fut_n)) && qfut+=("${name}" "${fut_s}" "${fut_d}")
     done < <(find "${qd}" -maxdepth 1 -type f -name 'q-*.md' -newerct "@$((now - win))" -printf '%f\0' 2>/dev/null || true)
     q_signal "${post_bash_note}" "${qbad[@]}"
+    fut_q_signal "${post_bash_note}" "${qfut[@]}"
   fi
   [[ -n "${signal}" ]] || return 0
   printf '%s\n' "${signal}" >&2
@@ -1630,10 +1695,12 @@ case "${mode}" in
     handoff_warn start
     ;;
   post)
+    fut_clock
     post_edit
     exit $?
     ;;
   bash)
+    fut_clock
     post_bash
     exit $?
     ;;

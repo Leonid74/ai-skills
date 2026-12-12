@@ -2461,14 +2461,13 @@ check 'будущее: сигнал называет список' err_has "${_p
 put_list "${_cfg}" "${p}" "${fm}$(task roave)"$'\n'
 run_hook "${p}" post-edit "$(eve "${_fmd}/autopilot-start.md")"
 check 'будущее: строка задачи в прошлом — пусто' empty
-# строка «СТАРТ» в MEMORY.md: метка темы из будущего — 2; метка события — 0
+# строка «СТАРТ» в MEMORY.md: метки не судятся (В-95 (а)) — ни темы, ни события
 put_mem "${p}" "- [СТАРТ — активные задачи](autopilot-start.md) — roave $(fut 4): ждём → \`.dev/HANDOFF-roave.md\`"
 run_hook "${p}" post-edit "$(eve "${_fmd}/MEMORY.md")"
-check 'будущее: метка темы строки «СТАРТ» — код 2' rc2
-check 'будущее: сигнал называет MEMORY.md' err_has "Строка «СТАРТ» в \`MEMORY.md\` (память проекта) после него: ${_fut_head}"
-put_mem "${p}" "- [СТАРТ — активные задачи](autopilot-start.md) — roave $(fut -5): проверка $(fut 600) → \`.dev/HANDOFF-roave.md\`"
+check 'будущее: метка темы строки «СТАРТ» в MEMORY.md — пусто (не судится)' empty
+put_mem "${p}" "- [СТАРТ — активные задачи](autopilot-start.md) — roave $(fut -5): check PR $(fut 600): x → \`.dev/HANDOFF-roave.md\`"
 run_hook "${p}" post-edit "$(eve "${_fmd}/MEMORY.md")"
-check 'будущее: метка события в строке «СТАРТ» — пусто' empty
+check 'будущее: метка события в строке «СТАРТ» (латинское слово, «:») — пусто' empty
 # файл вопроса: «Выдан:» и «Статус: закрыт» из будущего — 2; шаблон — 0
 mkdir -p "${_fmd}/questions"
 _fq="${_fmd}/questions/q-0001.md"
@@ -2529,11 +2528,105 @@ for _form in '- 10.12: x|- 11.12.2026 — y' '- ~09.11 x|* 31.01 y' '- **01.12**
   run_hook "${p}" session-start
   check "короткая дата, форма «${_form%%|*}»: две метки" has "${_hwarnf}${_hst2}."
 done
-for _form in '- 1.10 раздел|- 2.10 раздел' '- 2.10.0 выпуск|- 10.12.1 выпуск' '- 32.12 x|- 10.13 y' '- 10.12.26 x|- 1012 y'; do
+for _form in '- 1.10 раздел|- 2.10 раздел' '- 2.10.0 выпуск|- 10.12.1 выпуск' '- 32.12 x|- 10.13 y' '- 10.12.26 x|- 1012 y' \
+  '- 10.12.1 a|- 11.02.3 b' '- 10.13 a|- 11.14 b' '- 32.12 a|- 00.01 b'; do
   put_handoff "${_hf}" "${_form%%|*}"$'\n'"${_form#*|}"$'\n'"${_tpl}"
   run_hook "${p}" session-start
   check "короткая дата, не метка «${_form%%|*}»: без предупреждения о HANDOFF" hasnt 'HANDOFF `'
 done
+# --- 15м (правки по ревью прохода 1): охват метки «Время», граница, перенос года, Write, вопросы, список ---
+# fut_sync: дождаться секунды минуты 1–50 — хук, стартовавший в следующей секунде, не должен съесть запас границы.
+fut_sync() {
+  local _s
+  while :; do
+    _s=$((10#$(date -u +%S)))
+    ((_s >= 1 && _s <= 50)) && return 0
+    sleep 1
+  done
+}
+# «Время» — только пункты верхнего блока вне оград: в ограде, в разделе ниже, без заголовка — нет
+put_handoff "${_hf}" "- Время: $(fut -5)."$'\n```\n'"- Время: $(fut 600)"$'\n```'
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'охват: «Время» из будущего в ограде — пусто' empty
+put_handoff "${_hf}" "- Время: $(fut -5)." $'\n## Прежнее\n\n'"- Время: $(fut 600)."$'\n'
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'охват: «Время» из будущего в разделе ниже блока — пусто' empty
+printf '# Журнал\n\n- Время: %s.\n' "$(fut 600)" >"${_hf}"
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'охват: HANDOFF без заголовка блока — пусто' empty
+put_handoff "${_hf}" "- Время: $(fut -5)."$'\n- Статус: x.\n'"- **Время:** $(fut 600)."
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'охват: два пункта «Время», второй из будущего — код 2' rc2
+check 'охват: второй пункт назван' err_has "${_fut_head}"
+printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n- Время: %s.\n\000\n' "$(fut 600)" >"${_hf}"
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'охват: HANDOFF с NUL и будущим «Время» — пусто' empty
+# граница запаса 120 с: +2 мин (61–120 с) — нет, +3 мин (121–180 с) — да
+fut_sync
+put_handoff "${_hf}" "- Время: $(fut 2)."
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'граница: +2 мин — пусто' empty
+fut_sync
+put_handoff "${_hf}" "- Время: $(fut 3)."
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'граница: +3 мин — код 2' rc2
+# перенос года: 15 января последнего прошедшего — прошлое
+_jy="$(date -u +%Y)"
+(($(date -u -d "${_jy}-01-15T10:00Z" +%s) > $(date -u +%s))) && _jy=$((_jy - 1))
+put_handoff "${_hf}" "- Время: ${_jy}-01-15T10:00Z."
+run_hook "${p}" post-edit "$(eve "${_hf}")"
+check 'перенос года: метка 15 января (прошлое) — пусто' empty
+# Write: HANDOFF без заголовка — как в плане, сигнал; с NUL — нет
+printf '# Журнал\n\n- запись\n' >"${_hf}"
+run_hook "${p}" post-edit "$(evw "${_hf}" update)"
+check 'Write update по HANDOFF без заголовка — код 2 (как в плане)' rc2
+printf '# HANDOFF: x\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n- x\n\000\n' >"${_hf}"
+run_hook "${p}" post-edit "$(evw "${_hf}" update)"
+check 'Write update по HANDOFF с NUL — пусто' empty
+# малое событие Edit с формой «type update» в структуре — не Write
+put_handoff "${_hf}" "${_tpl}"
+run_hook "${p}" post-edit "$(printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"a","new_string":"b"},"tool_response":{"type":"update","filePath":"%s"},"tool_use_id":"toolu_01","duration_ms":20}' "${_sid}" "${p}" "${_hf}" "${_hf}")"
+check 'Edit с «tool_response.type update» — пусто' empty
+# git — один раз на HANDOFF с тремя признаками (стопка, «Время» из будущего, Write)
+_gw="${_root}/gitwrap"
+mkdir -p "${_gw}"
+printf '#!/usr/bin/env bash\nprintf x >>"%s/gitcount"\nexec %s "$@"\n' "${_gw}" "$(command -v git)" >"${_gw}/git"
+chmod +x "${_gw}/git"
+: >"${_gw}/gitcount"
+put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"$'\n'"- Время: $(fut 600)."
+_extra_env=("PATH=${_gw}:${PATH}")
+run_hook "${p}" post-edit "$(evw "${_hf}" update)"
+_extra_env=()
+check 'три признака HANDOFF: код 2' rc2
+check 'три признака HANDOFF: git вызван один раз' test "$(wc -c <"${_gw}/gitcount")" -eq 1
+# файл вопроса: NUL — не судится; после Bash — сводка, правило один раз, файл с NUL не назван
+# (HANDOFF прошлого вектора — к шаблону: иначе его метка попала бы в окно Bash-вызова)
+put_handoff "${_hf}" "${_tpl}"
+printf '# В-1\n\n- Выдан: %s\n\000\nСтатус: открыт\n' "$(fut 600)" >"${_fq}"
+run_hook "${p}" post-edit "$(eve "${_fq}")"
+check 'вопрос с NUL и будущим «Выдан» — пусто' empty
+printf '# В-1\n\n- Выдан: %s\n- Вопрос: в\n\nСтатус: открыт\n' "$(fut 600)" >"${_fmd}/questions/q-0001.md"
+printf '# В-2\n\n- Выдан: %s\n\000\nСтатус: открыт\n' "$(fut 600)" >"${_fmd}/questions/q-0002.md"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'вопросы после Bash: код 2' rc2
+check 'вопросы после Bash: q-0001 назван' err_has 'q-0001.md'
+check 'вопросы после Bash: q-0002 (NUL) не назван' test "$(grep -c 'q-0002' <<<"${_err}")" -eq 0
+printf '# В-%s\n\n- Выдан: %s\n- Вопрос: в\n\nСтатус: открыт\n' 3 "$(fut 600)" >"${_fmd}/questions/q-0003.md"
+printf '# В-%s\n\n- Выдан: %s\n- Вопрос: в\n\nСтатус: открыт\n' 4 "$(fut 600)" >"${_fmd}/questions/q-0004.md"
+rm -f "${_fmd}/questions/q-0002.md"
+touch "${_fmd}/questions/q-0001.md"
+run_hook "${p}" post-bash "$(evb 10)"
+check 'сводка вопросов: код 2' rc2
+check 'сводка вопросов: правило один раз' test "$(grep -o 'отдельного вызова' <<<"${_err}" | wc -l)" -eq 1
+check 'сводка вопросов: число файлов' err_has 'Файлы вопросов (в памяти проекта) после него: метка времени из будущего — 3'
+rm -f "${_fmd}"/questions/q-000[1-4].md
+# список «СТАРТ» после Bash: в окне — сигнал о метке; без окна — нет
+put_list "${_cfg}" "${p}" "${fm}- roave — ветка нет, сессия ${_sid}, $(fut 600) → \`.dev/HANDOFF-roave.md\` (верхний блок)"$'\n'
+run_hook "${p}" post-bash "$(evb 10)"
+check 'список после Bash в окне: сигнал о метке' err_has "Список «СТАРТ» (\`autopilot-start.md\` в памяти проекта) после него: ${_fut_head}"
+run_hook "${p}" post-bash "$(evb -)"
+check 'список после Bash без окна: без сигнала о метке' hasnt "${_fut_head}"
+put_list "${_cfg}" "${p}" "${fm}$(task roave)"$'\n'
 rm -rf "${p}/.dev"
 
 # --- 16. файл списка — симлинк: не читается ---
