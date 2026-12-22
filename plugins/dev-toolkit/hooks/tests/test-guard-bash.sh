@@ -48,6 +48,22 @@ expect_msg() {
   fi
 }
 
+# expect_fast <ожидаемый_код> <секунд CPU> <текст команды> — код выхода в пределах потолка
+# процессорного времени: разбор с квадратичным или кубическим ростом его не проходит
+# (за таймаутом хук команду не блокирует). Потолок — CPU, а не часы: занятая машина
+# его не съедает. Превышение — код 137 (SIGKILL).
+expect_fast() {
+  local _want="$1" _sec="$2" _cmd="$3" _got=0
+  jq -cn --arg c "${_cmd}" '{tool_input: {command: $c}}' \
+    | (ulimit -t "${_sec}" && exec bash "${_hook}") > /dev/null 2>&1 || _got=$?
+  if [[ "${_got}" -eq "${_want}" ]]; then
+    _pass=$((_pass + 1))
+  else
+    _fail=$((_fail + 1))
+    printf 'FAIL: ожидался код %s за %s с CPU, получен %s: %s…\n' "${_want}" "${_sec}" "${_got}" "${_cmd:0:60}"
+  fi
+}
+
 # --- read-only git: опасные подфлаги (блокировка) ---
 expect 2 'git diff --output=/tmp/x HEAD~1'
 expect 2 'git diff --output /tmp/x HEAD~1'
@@ -2006,6 +2022,199 @@ expect 0 "cp /tmp/x ~/\$'\\x2e'bashrc # HANDOFF"
 expect 0 "echo x >> .dev/\$'\\x48'ANDOFF-t.md # .bashrc"
 # повторённое $V с длинным значением судится один раз (время)
 expect 0 "V=/home/u/$(printf 'a%.0s' {1..4000})/*; tee \$V $(printf '\$V %.0s' {1..2000}) < /dev/null # PLAN-"
+
+# --- Шаг 4 (2.38.0): автомат кавычек для правил gh, find и env ---
+# №82: слово gh/find внутри шаблона grep/rg — текст, где бы в кавычках оно ни стояло
+expect 0 'grep -E '\''a|gh browse|b'\'' f'
+expect 0 'grep -n '\''total_tokens\|gh api -X PATCH'\'' f'
+expect 0 'grep -n '\''a; gh browse'\'' f'
+expect 0 'grep -E '\''x|find . -delete|y'\'' f'
+expect 0 'grep -e '\''q|w'\'' -e '\''a|gh browse'\'' f'
+expect 0 'ls && grep '\''a|gh browse'\'' f'
+expect 0 'rg '\''a|gh browse'\'' f'
+expect 0 'grep "find|foo find / -delete" f'
+expect 0 'grep $(cat f) '\''a|gh browse'\'' g'                 # подстановка до кавычки закрыта
+expect 0 '/usr/bin/grep '\''a|gh browse'\'' f'
+# №82, границы: не читатель, запуск программы у rg, подстановка, строка без маски
+expect 2 'sed -i '\''s#x#y, find -delete вне /tmp#'\'' f'
+expect 2 'rg --pre x '\''a|gh browse'\'' f'
+expect 2 'git log --grep='\''a|gh browse'\'''
+expect 2 'X='\''a|b'\'' ; gh api -X PATCH x'
+expect 2 'grep '\''a|b'\'' f && gh browse'
+expect 2 'bash -c '\''ls; gh browse'\'''
+expect 2 'echo "$(gh browse)"'
+expect 2 'grep "a|$(gh browse)" f'
+expect 2 'grep '\''a|gh browse'
+expect 2 'grep $'\''a|gh browse'\'' f'
+expect 2 'bash -c "grep x; gh browse"'
+expect 2 'grep $(cat '\''a|gh browse'\'' f'
+expect 2 'grep <(cat '\''a|gh browse'\'' f) g'
+expect 2 'x=$(grep '\''a|gh browse'\'' f)'
+expect 2 'grep '\''x'\'' f | xargs gh browse'
+expect 2 'S=/tmp/x; sed '\''s/a/b/; e find $S -delete; s/c/d/'\'' f'
+expect 2 'grep '\''a|b'\'' f; find /home/x -delete'
+expect 2 'grep '\''find'\'' f | find /home -delete'
+expect 2 'grep '\''a|gh browse'\'' f & gh browse'
+expect 2 'echo '\''x
+y'\''
+grep '\''a|gh browse'\'' f'
+expect 2 "grep 'a|gh browse' $(printf 'a%.0s' {1..9000})"          # строка > 8 КБ — без маски
+# L13: разделитель в кавычках аргумента предиката не разносит find и удаление
+expect 2 'find /home/x -name '\''a|b'\'' -delete'
+expect 2 'find /home/x -regex '\''a\|b'\'' -exec rm {} +'
+expect 2 'find /home/x -name "a;b" -delete'
+expect 2 'find . -path '\''a&&b'\'' -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -exec rm -f {} \;'
+expect 2 'find /home/x -name "$(echo a|b)" -delete'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete'
+expect 0 'find /tmp/x -name '\''a|b'\'' -o -name '\''c;d'\'' -delete'
+expect 0 'grep '\''x|find /home -delete'\'' f'
+expect 0 'find /home/x -name '\''a|b'\'' -print'
+expect 0 'find /tmp/x -name '\''a|b'\'' ; ls -delete'
+expect 0 'sed '\''s|find|x|'\'' f; ls -delete'
+expect 0 'echo '\''a|find'\'' x -delete'
+# L13, принятый ложный блок: учёт /tmp сброшен на куске с незакрытой кавычкой
+expect 2 'cd /tmp/x && find . -name '\''a|b'\'' -delete'
+expect 2 'S=/tmp/x; find $S -name '\''a|b'\'' -delete'
+# №67: справка env и счёт строк значений не печатают
+expect 0 'env --version'
+expect 0 'env --help'
+expect 0 'env | grep -c X'
+expect 0 'env | grep -ci proxy'
+expect 0 'env | grep -cE '\''^A|^B'\'''
+expect 0 'env | grep -ic x'
+expect 0 'env | grep --count X'
+expect 0 'env | command grep -c X'
+expect 0 'env | /usr/bin/grep -c X'
+expect 0 'env | grep -i '\''^x'\'' -c'
+expect 0 'ls || true; env | grep -c X'
+expect 0 'echo '\''a|b'\'' && env | grep -c X'
+expect 0 'env -0 | grep -c X'
+# №67, границы: другой разделитель, значение опции, печать строк, чужая команда
+expect 2 'env'
+expect 2 'env || grep -c X'
+expect 2 'env |& grep -c X'
+expect 2 'env | grep -ec X'
+expect 2 'env | grep -e -c'
+expect 2 'env | grep -q X'
+expect 2 'env | grep -o X'
+expect 2 'env
+grep -c X'
+expect 2 'env | sed s/a/b/'
+expect 2 'env | tee f | grep -c X'
+expect 2 'env -u --version'
+expect 2 'env | grep '\''a -c b'\'''
+expect 2 'env | grep -E '\''^A|-c'\'''
+expect 2 'env | grep --regexp -c'
+expect 2 'env | grep -c X; env'
+expect 2 'printenv | grep -c X'
+expect 2 'env | cut -c1-80'
+expect 2 'ls | env & grep -c X'                       # grep за одиночным & — чужой ввод
+expect 2 'env | grep '\''a -c|b'\'''
+expect_msg 2 'compgen -e' 'env'
+
+# Ревью 2.38.0: границы маски и вызова целиком
+# команда за & вплотную — не grep; комментарий и чужие слова — не счёт; --help — значение опции
+expect 2 'grep -q x f& su -c '\''cd p; gh auth token'\'''
+expect 2 'grep x f>&2& su -c '\''cd p; gh browse'\'''
+expect 2 'env | grep TOKEN # посчитать через -c'
+expect 2 'env | grep SECRET& wc -c f'
+expect 2 'env -0u --help'
+# find с разделителем в кавычках: апостроф комментария, многострочная кавычка и строка выше не мешают
+expect 2 'find /home/x -name '\''a|b'\'' -delete # don'\''t keep'
+expect 2 'find /home/x -name '\''a|b'\'' -delete && python3 -c "
+print(1)
+"'
+expect 2 'ls
+find /home/x -name '\''a|b'\'' -delete'
+expect 2 'find /home/x -regex '\''.*\.\(js\|ts\|css\)'\'' -delete'
+expect 2 'find /home/x -name '\''a|b|c'\'' -delete'
+# обратные кавычки, строка маски по номеру, \ со скобками, find в кавычках sed рядом с grep, --pre после шаблона
+expect 2 'grep "a|`gh browse`" f'
+expect 2 'grep `cat '\''a|gh browse'\'' f`'
+expect 2 'grep '\''a|b c'\'' f
+cd x && gh browse y'
+expect 2 'grep \) $(cat '\''a|gh browse'\'' f)'
+expect 2 'grep -q x f && sed '\''s/a/b/; e find /home/x -delete; s/c/d/'\'' f'
+expect 2 'rg '\''a|gh browse'\'' --pre sh f'
+expect 2 'grep x f && gh pr view 5 --web'
+# содержимое кавычек — одно слово: пробел, проза, rm в шаблоне -exec grep
+expect 0 'find /tmp/x -mmin +60 -printf '\''%p | %s\n'\'' -delete'
+expect 0 'find /tmp/x -name '\''a | b'\'' -delete'
+expect 0 'find /tmp/x -name "a; b" -exec rm -f {} +'
+expect 0 'echo '\''use find /srv -type f; add -delete later'\'' | tee -a /tmp/n.md'
+expect 0 'find plugins -name '\''*.sh'\'' -exec grep -nE '\''foo | rm | bar'\'' {} +'
+expect 0 'sed -i '\''s|run find here|run it with -delete here|'\'' README.md'
+# & — граница вызова целиком: слова следующей команды — не пути find
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete & wait'
+expect 2 'ls & find /home/x -name '\''a|b'\'' -delete'
+# слово gh/find с начала кавычек, барьер подфлагов, редиректы с &, обычные читатели
+expect 0 'grep -rn '\''gh'\'' -w docs'
+expect 0 'rg "gh" -w docs'
+expect 0 'grep -rn -e '\''find'\'' -e '\''-delete'\'' scripts/'
+expect 0 'grep -rnE '\''x|gh pr view 5 --web |y'\'' doc'
+expect 0 'grep x f 2>&1 | grep '\''a|gh browse'\'''
+expect 0 'grep x f &>/dev/null; grep '\''a|gh browse'\'' f'
+expect 0 'cd /x
+grep '\''a|gh browse'\'' f'
+expect 0 'LC_ALL=C grep -n '\''a|gh browse'\'' f'
+expect 0 'egrep '\''a|gh browse'\'' f'
+expect 0 'fgrep '\''a;gh browse'\'' f'
+expect 0 'rg --pretty '\''a|gh browse'\'' f'
+expect 0 'grep 2>&1 -E '\''a|gh browse'\'' f'
+expect 0 'grep -e '\''find'\'' -e '\''a|b'\'' -e '\''-delete'\'' f'
+# env: перенос строки, "…" перед -c, длинная опция, вторая строка
+expect 0 'env \
+ | grep -c X'
+expect 0 'env | grep -i "^x" -c'
+expect 0 'env | grep --ignore-case -c x'
+expect 0 'echo a
+env | grep -c X'
+# состояние команды — по токенам: разбор на каждой кавычке был кубическим (2 КБ — 7 с CPU
+# против 0,4), а недочитанное первое слово из кавычек или \ — квадратичным (24 против 4;
+# блок даёт правило «слово gh, команда > 16 КБ — разбейте», до него хук обязан дойти)
+expect_fast 0 3 "org=x $(printf "X='a' %.0s" {1..330})grep 'a|gh' f"
+expect_fast 2 12 "grep 'a|gh' f; A=$(printf '\\%.0s' {1..32000})"
+
+# Ревью 2.38.0, проход 2
+# вызов find целиком: комментарий, & вплотную, & в кавычках, строка оболочки в -exec
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete # чистим старое'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete # don'\''t keep'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete 2>/dev/null& echo done'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete 2>&1'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete &>/dev/null'
+expect 2 'find /home/x -name '\''a|b'\'' 2>&1 -delete'
+expect 2 'find /home/x -name '\''a|b'\'' &>/dev/null -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -delete& wait'
+expect 2 'find /home/x -name '\''a&b|c'\'' -delete'
+expect 2 'find /home/x -name a\&b -name '\''c|d'\'' -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''cp "$1" /y& rm "$1"'\'' _ {} \;'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''echo x # y'\'' _ {} + -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -delete & wait'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''rm -rf "$1"'\'' _ {} \;'
+# маска: --pre= и --pre в кавычках, редиректы до шаблона, сброс скобок на границе, путь к gh
+expect 2 'rg --pre=sh '\''a|gh browse'\'' f'
+expect 2 'rg '\''a|gh browse'\'' "--pre" sh f'
+expect 0 'grep x &>/dev/null -e '\''a|gh browse'\'' f'
+expect 0 'grep <&3 -E '\''a|gh browse'\'''
+expect 0 'grep a\&b '\''x|gh browse'\'' f'
+expect 2 '"$BIN" grep '\''a|gh browse'\'' f'                       # имя команды в кавычках — не grep
+expect 0 'X=$(cat '\''q'\'' f& grep '\''a|gh browse'\'' g)'
+expect 0 'X=$(cd /x && grep -c '\''a|gh browse'\'' f)'
+expect 0 'X=$(
+grep '\''a|gh browse'\'' f)'
+expect 0 'grep -rn '\''/usr/bin/gh pr view 5'\'' -w docs'
+expect 2 '/usr/bin/gh pr view 5 --web'
+# счёт строк env: редирект — не граница, конец подстановки и команда за & — граница
+expect 0 'env | grep -i X 2>&1 -c'
+expect 0 'echo "n: $(env | grep X -c)"'
+expect 0 'X=$(env | grep -c X)'
+expect 0 'bash -c '\''cd /x; env --help '\'''
+expect 0 'bash -c '\''cd /x; env --version'\'''
+expect 2 'bash -c '\''cd /x; env'\'''
+expect 2 'echo $(cd x; env | grep TOKEN) -c'
+expect 2 'env | grep -c X& env'
+expect 2 'env | grep '\''-e'\'' -c'
 
 # --- регрессия существующих правил ---
 expect 2 'rm -rf /home/x'
