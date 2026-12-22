@@ -2042,6 +2042,23 @@ expect 2 'echo '\''x
 y'\''
 grep '\''a|gh browse'\'' f'
 expect 2 "grep 'a|gh browse' $(printf 'a%.0s' {1..9000})"          # строка > 8 КБ — без маски
+# L13: разделитель в кавычках аргумента предиката не разносит find и удаление
+expect 2 'find /home/x -name '\''a|b'\'' -delete'
+expect 2 'find /home/x -regex '\''a\|b'\'' -exec rm {} +'
+expect 2 'find /home/x -name "a;b" -delete'
+expect 2 'find . -path '\''a&&b'\'' -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -exec rm -f {} \;'
+expect 2 'find /home/x -name "$(echo a|b)" -delete'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete'
+expect 0 'find /tmp/x -name '\''a|b'\'' -o -name '\''c;d'\'' -delete'
+expect 0 'grep '\''x|find /home -delete'\'' f'
+expect 0 'find /home/x -name '\''a|b'\'' -print'
+expect 0 'find /tmp/x -name '\''a|b'\'' ; ls -delete'
+expect 0 'sed '\''s|find|x|'\'' f; ls -delete'
+expect 0 'echo '\''a|find'\'' x -delete'
+# L13, принятый ложный блок: учёт /tmp сброшен на куске с незакрытой кавычкой
+expect 2 'cd /tmp/x && find . -name '\''a|b'\'' -delete'
+expect 2 'S=/tmp/x; find $S -name '\''a|b'\'' -delete'
 
 # --- регрессия существующих правил ---
 expect 2 'rm -rf /home/x'
