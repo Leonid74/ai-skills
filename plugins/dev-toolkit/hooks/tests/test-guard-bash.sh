@@ -48,6 +48,21 @@ expect_msg() {
   fi
 }
 
+# expect_fast <ожидаемый_код> <секунд> <текст команды> — код выхода и потолок
+# времени: разбор с квадратичным или кубическим ростом его не проходит (за
+# таймаутом хук команду не блокирует). Превышение — код 124.
+expect_fast() {
+  local _want="$1" _sec="$2" _cmd="$3" _got=0
+  jq -cn --arg c "${_cmd}" '{tool_input: {command: $c}}' \
+    | timeout "${_sec}" bash "${_hook}" > /dev/null 2>&1 || _got=$?
+  if [[ "${_got}" -eq "${_want}" ]]; then
+    _pass=$((_pass + 1))
+  else
+    _fail=$((_fail + 1))
+    printf 'FAIL: ожидался код %s за %s с, получен %s: %s…\n' "${_want}" "${_sec}" "${_got}" "${_cmd:0:60}"
+  fi
+}
+
 # --- read-only git: опасные подфлаги (блокировка) ---
 expect 2 'git diff --output=/tmp/x HEAD~1'
 expect 2 'git diff --output /tmp/x HEAD~1'
@@ -2112,7 +2127,7 @@ expect 2 'ls
 find /home/x -name '\''a|b'\'' -delete'
 expect 2 'find /home/x -regex '\''.*\.\(js\|ts\|css\)'\'' -delete'
 expect 2 'find /home/x -name '\''a|b|c'\'' -delete'
-# обратные кавычки, строка маски по номеру, \ со скобками, класс O рядом с grep, --pre после шаблона
+# обратные кавычки, строка маски по номеру, \ со скобками, find в кавычках sed рядом с grep, --pre после шаблона
 expect 2 'grep "a|`gh browse`" f'
 expect 2 'grep `cat '\''a|gh browse'\'' f`'
 expect 2 'grep '\''a|b c'\'' f
@@ -2153,8 +2168,47 @@ expect 0 'env | grep -i "^x" -c'
 expect 0 'env | grep --ignore-case -c x'
 expect 0 'echo a
 env | grep -c X'
-# состояние команды — по токенам: разбор на каждой кавычке был кубическим (время)
-expect 0 "$(printf "X='a' %.0s" {1..600})grep 'a|gh' f"
+# состояние команды — по токенам: разбор на каждой кавычке был кубическим (2 КБ — 18 с), а
+# недочитанное первое слово из кавычек или \ — квадратичным
+expect_fast 0 10 "org=x $(printf "X='a' %.0s" {1..330})grep 'a|gh' f"
+expect_fast 2 15 "grep 'a|gh' f; find /home/x -delete; A=$(printf '\\%.0s' {1..32000})"
+
+# Ревью 2.38.0, проход 2
+# вызов find целиком: комментарий, & вплотную, & в кавычках, строка оболочки в -exec
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete # чистим старое'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete # don'\''t keep'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete 2>/dev/null& echo done'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete 2>&1'
+expect 0 'find /tmp/x -name '\''a|b'\'' -delete &>/dev/null'
+expect 2 'find /home/x -name '\''a|b'\'' 2>&1 -delete'
+expect 2 'find /home/x -name '\''a|b'\'' &>/dev/null -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -delete& wait'
+expect 2 'find /home/x -name '\''a&b|c'\'' -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -delete & wait'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''rm -rf "$1"'\'' _ {} \;'
+# маска: --pre= и --pre в кавычках, редиректы до шаблона, сброс скобок на границе, путь к gh
+expect 2 'rg --pre=sh '\''a|gh browse'\'' f'
+expect 2 'rg '\''a|gh browse'\'' "--pre" sh f'
+expect 0 'grep x &>/dev/null -e '\''a|gh browse'\'' f'
+expect 0 'grep <&3 -E '\''a|gh browse'\'''
+expect 0 'grep a\&b '\''x|gh browse'\'' f'
+expect 2 '"$BIN" grep '\''a|gh browse'\'' f'                       # имя команды в кавычках — не grep
+expect 0 'X=$(cat '\''q'\'' f& grep '\''a|gh browse'\'' g)'
+expect 0 'X=$(cd /x && grep -c '\''a|gh browse'\'' f)'
+expect 0 'X=$(
+grep '\''a|gh browse'\'' f)'
+expect 0 'grep -rn '\''/usr/bin/gh pr view 5'\'' -w docs'
+expect 2 '/usr/bin/gh pr view 5 --web'
+# счёт строк env: редирект — не граница, конец подстановки и команда за & — граница
+expect 0 'env | grep -i X 2>&1 -c'
+expect 0 'echo "n: $(env | grep X -c)"'
+expect 0 'X=$(env | grep -c X)'
+expect 0 'bash -c '\''cd /x; env --help '\'''
+expect 0 'bash -c '\''cd /x; env --version'\'''
+expect 2 'bash -c '\''cd /x; env'\'''
+expect 2 'echo $(cd x; env | grep TOKEN) -c'
+expect 2 'env | grep -c X& env'
+expect 2 'env | grep '\''-e'\'' -c'
 
 # --- регрессия существующих правил ---
 expect 2 'rm -rf /home/x'
