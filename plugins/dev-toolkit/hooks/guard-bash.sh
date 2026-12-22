@@ -2800,6 +2800,46 @@ if grep -Eq '/proc/[^[:space:]]*/environ' <<< "${_code}"; then
   block "чтение /proc/*/environ (окружение процесса с секретами)"
 fi
 
+# _env_cnt <сегмент env> — 0, если вывод env идёт ровно через | в grep со счётом
+# (-c, --count): печатается число, не значения (№67, 2.38.0). Разделитель | от ||
+# метки _segsep не отличают — вид перечитывается здесь, только для такого env.
+# Счёт — по словам вне кавычек; незнакомая длинная опция или значение следующим
+# словом (-e -c) — не счёт. grep -q и -o сюда не входят.
+_env_cnt() {
+  local n=$(($1 + 1)) s x w i=0
+  local -a kinds=() gw=()
+  ((n < ${#_qs_seg[@]} && _qs_ln[n] == _qs_ln[$1] && _qs_in[n] == 0 && _qs_pk[n] == _qs_pk[$1] + 1)) || return 1
+  s="${_code//$'\\\n'/ }"
+  s="${s//[$'\x1b\x1c\x1d\x1e\x1f']/_}"
+  s="$(printf '%s\n' "${s}" | sed -E 's/&&/\n\x1e/g; s/\|\|/\n\x1b/g; s/;/\n\x1d/g; s/\|/\n\x1c/g')"
+  mapfile -t kinds <<< "${s}"
+  [[ "${kinds[_qs_pk[n]]-}" == $'\x1c'* ]] || return 1
+  x="${_qs_seg[n]}"
+  while [[ "${x}" =~ ^([^\"\']*)(\'[^\']*\'|\"[^\"\$\`\\]*\")(.*)$ ]]; do x="${BASH_REMATCH[1]}Q${BASH_REMATCH[3]}"; done
+  # кавычка, не закрытая в куске ('^A|^B'), — дальше не читать
+  x="${x%%[\"\']*}"
+  read -ra gw <<< "${x}"
+  [[ "${gw[0]-}" != command ]] || i=1
+  [[ "${gw[i]-}" == grep || "${gw[i]-}" == */grep ]] || return 1
+  for ((i++; i < ${#gw[@]}; i++)); do
+    w="${gw[i]}"
+    case "${w}" in
+      --count) return 0 ;;
+      --ignore-case | --invert-match | --extended-regexp | --fixed-strings | --word-regexp | --line-regexp) ;;
+      --*) return 1 ;;
+      -?*)
+        # кластер до первой буквы со значением
+        x="${w%%[efmABCdD]*}"
+        [[ "${x}" != *c* ]] || return 0
+        # значение — следующим словом
+        [[ "${#x}" -ne $((${#w} - 1)) ]] || i=$((i + 1))
+        ;;
+      *) ;;
+    esac
+  done
+  return 1
+}
+
 # Вывод окружения (printenv/env/export/set/declare, docker compose config,
 # … exec … env) и значение секретной переменной — по сегментам _qscan текста
 # _code (очищенного шаблоном сообщений). Имена команд окружения — с учётом
@@ -2848,6 +2888,7 @@ for ((_ek = 0; _ek < ${#_qs_seg[@]}; _ek++)); do
   # значение следующим токеном.
   _only_flags=true
   _skip=false
+  _ehelp=false
   for _t in "${_args[@]}"; do
     if ${_skip}; then _skip=false; continue; fi
     # Одна кавычка — конец строки оболочки (bash -c '…; env '), не аргумент.
@@ -2855,6 +2896,8 @@ for ((_ek = 0; _ek < ${#_qs_seg[@]}; _ek++)); do
     case "${_c0}:${_t}" in
       env:-u|env:--unset|env:-C|env:--chdir) _skip=true ;;
       env:*=*) ;;
+      # env --version/--help печатает справку и выходит (№67)
+      env:--version|env:--help) _ehelp=true ;;
       *:-*) ;;
       *) _only_flags=false; break ;;
     esac
@@ -2862,6 +2905,11 @@ for ((_ek = 0; _ek < ${#_qs_seg[@]}; _ek++)); do
   case "${_c0r}" in
     printenv|env|export|declare|typeset)
       if ${_only_flags}; then
+        if [[ "${_c0r}" == env ]]; then
+          # shellcheck disable=SC2310 # _env_cnt — условие
+          if ${_ehelp} || _env_cnt "${_ek}"; then continue; fi
+          block "вывод переменных окружения (env без аргументов) может раскрыть секреты; имена — compgen -e, наличие — [ -n \"\$ИМЯ\" ], счёт — env | grep -c …"
+        fi
         block "вывод переменных окружения (${_c0r} без аргументов) может раскрыть секреты"
       fi
       ;;
