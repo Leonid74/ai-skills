@@ -2007,6 +2007,42 @@ expect 0 "echo x >> .dev/\$'\\x48'ANDOFF-t.md # .bashrc"
 # повторённое $V с длинным значением судится один раз (время)
 expect 0 "V=/home/u/$(printf 'a%.0s' {1..4000})/*; tee \$V $(printf '\$V %.0s' {1..2000}) < /dev/null # PLAN-"
 
+# --- Шаг 4 (2.38.0): автомат кавычек для правил gh, find и env ---
+# №82: слово gh/find внутри шаблона grep/rg — текст, где бы в кавычках оно ни стояло
+expect 0 'grep -E '\''a|gh browse|b'\'' f'
+expect 0 'grep -n '\''total_tokens\|gh api -X PATCH'\'' f'
+expect 0 'grep -n '\''a; gh browse'\'' f'
+expect 0 'grep -E '\''x|find . -delete|y'\'' f'
+expect 0 'grep -e '\''q|w'\'' -e '\''a|gh browse'\'' f'
+expect 0 'ls && grep '\''a|gh browse'\'' f'
+expect 0 'rg '\''a|gh browse'\'' f'
+expect 0 'grep "find|foo find / -delete" f'
+expect 0 'grep $(cat f) '\''a|gh browse'\'' g'                 # подстановка до кавычки закрыта
+expect 0 '/usr/bin/grep '\''a|gh browse'\'' f'
+# №82, границы: не читатель, запуск программы у rg, подстановка, строка без маски
+expect 2 'sed -i '\''s#x#y, find -delete вне /tmp#'\'' f'
+expect 2 'rg --pre x '\''a|gh browse'\'' f'
+expect 2 'git log --grep='\''a|gh browse'\'''
+expect 2 'X='\''a|b'\'' ; gh api -X PATCH x'
+expect 2 'grep '\''a|b'\'' f && gh browse'
+expect 2 'bash -c '\''ls; gh browse'\'''
+expect 2 'echo "$(gh browse)"'
+expect 2 'grep "a|$(gh browse)" f'
+expect 2 'grep '\''a|gh browse'
+expect 2 'grep $'\''a|gh browse'\'' f'
+expect 2 'bash -c "grep x; gh browse"'
+expect 2 'grep $(cat '\''a|gh browse'\'' f'
+expect 2 'x=$(grep '\''a|gh browse'\'' f)'
+expect 2 'grep '\''x'\'' f | xargs gh browse'
+expect 2 'S=/tmp/x; sed '\''s/a/b/; e find $S -delete; s/c/d/'\'' f'
+expect 2 'grep '\''a|b'\'' f; find /home/x -delete'
+expect 2 'grep '\''find'\'' f | find /home -delete'
+expect 2 'grep '\''a|gh browse'\'' f & gh browse'
+expect 2 'echo '\''x
+y'\''
+grep '\''a|gh browse'\'' f'
+expect 2 "grep 'a|gh browse' $(printf 'a%.0s' {1..9000})"          # строка > 8 КБ — без маски
+
 # --- регрессия существующих правил ---
 expect 2 'rm -rf /home/x'
 expect 0 'rm -rf /tmp/x'

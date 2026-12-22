@@ -1407,25 +1407,31 @@ _rm_track() {
   _rm_track1 "${s}"
 }
 
-# _find_del <сегмент> — find с -delete или -exec/-execdir/-ok/-okdir, в команде
+# _find_del <сегмент> <маска сегмента> — find с -delete или -exec/-execdir/-ok/-okdir, в команде
 # которого есть rm (и за обёрткой: sudo rm, env rm): _fd=true; блок, если
 # стартовый путь (без него — текущий каталог) не под /tmp. Пути первого find —
 # каждое голое слово вызова, кроме аргумента предиката (_fd_arg) и слов команды
 # -exec: bfs, которым find подменён в оболочке Claude Code, принимает путь в
 # любом месте выражения, после -f и после конца -exec на + (хвост после \; —
 # другой сегмент нарезки, не судится). {} у первого find — путь
-# (xargs -I{} find {}); -files0-from (пути из файла) — блок.
+# (xargs -I{} find {}); -files0-from (пути из файла) — блок. Слово find внутри
+# шаблона grep/rg (класс T маски, 2.38.0) — текст, не команда; в прочих кавычках
+# (sed '…; e find …') — по-прежнему команда.
 _fd_arg='^-(i?l?name|i?path|i?wholename|i?regex|x?type|maxdepth|mindepth|[acmB](time|min)|used|[acB]?newer|newer[aBcmt][aBcmt]|samefile|size|perm|user|group|uid|gid|links|inum|fstype|context|printf|fprint0?|fls|regextype|D|S|limit|since|flags|xattrname)$'
 _find_del() {
-  local w i j f=() n h=-1 e=false b=false z=false p=()
+  local w mw i j f=() n h=-1 e=false b=false z=false p=()
   _fd=false
   # shellcheck disable=SC2206 # голый word-splitting при set -f, как у rm
   w=($1)
+  # shellcheck disable=SC2206 # те же слова в маске; раскладка разошлась — без маски
+  mw=($2)
+  ((${#mw[@]} == ${#w[@]})) || mw=("${w[@]}")
   for ((i = 0; i < ${#w[@]}; i++)); do
     ((h >= 0)) || [[ "${w[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || h=${i}
     _rm_unq "${w[i],,}"
     _uq="${_uq%%[<>]*}"
     [[ "${_uq}" == find || "${_uq}" == */find ]] || continue
+    [[ "${mw[i]}" != $'\x1e'* ]] || continue
     if ((${#f[@]})); then
       # find аргументом (-name find) — не команда; вложенный — после -exec
       case "${w[i-1]}" in
@@ -1694,13 +1700,21 @@ _lc_was="${LC_ALL-__unset__}"
 LC_ALL=C
 # Автомат кавычек — до правил rm/find: его выходы читают и они, и правила git/gh,
 # окружения и tmux. Маска стоит прохода по байтам кавычек, поэтому — только при
-# словах правил, которым она нужна (в 2.38.0/К1 таких нет).
+# словах правил, которым она нужна: gh или find с удалением — и команда-читатель
+# (без grep/rg класса T не бывает, исключений нет).
+# Слово gh (2.18.0): правила gh идут тем же разбором слов, что git.
+_ghre='(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)'
+_rm_x="${_code//[\"\'\\]/}"
+_rm_x="${_rm_x,,}"
+_find_on=false
+if [[ "${_rm_x}" == *find* ]] && [[ "${_rm_x}" == *-delete* || "${_rm_x}" == *-exec* || "${_rm_x}" == *-ok* ]]; then _find_on=true; fi
 _qs_mk=0
+if [[ "${_segtext}" == *grep* || "${_segtext}" == *rg* ]]; then
+  if ${_find_on} || [[ "${_segtext}" =~ ${_ghre} ]]; then _qs_mk=1; fi
+fi
 _qscan
 # Учёт состояния нужен только правилам rm и find: в команде без этих букв (без
 # учёта регистра, кавычек и \) его не вести.
-_rm_x="${_code//[\"\'\\]/}"
-_rm_x="${_rm_x,,}"
 [[ "${_rm_x}" == *rm* || "${_rm_x}" == *find* ]] || _rm_reset
 # Управляющий байт, кроме \t и \n (\v \f \r для bash — не разделители слов, а
 # [[:space:]] регексов их пропускает; \x1c–\x1f в нарезке заменены буквой), —
@@ -1711,6 +1725,8 @@ _rm_cc=$'[\x01-\x08\x0b-\x1f\x7f]'
 # куски нарезки по номеру — для склейки по кавычкам (_rm_track); _rm_gl —
 # последний кусок, вошедший в склейку
 mapfile -t _segarr <<< "${_segments}"
+# те же куски маски (_qs_mtext): раскладка меток и строк одна
+mapfile -t _msegarr <<< "${_qs_mtext//$'\x1f'/$'\n'}"
 _rm_gl=-1
 _rm_qi=0
 _rm_rest=
@@ -1721,7 +1737,7 @@ while IFS= read -r _seg; do
   _fd=false
   _rm_x="${_seg//[\"\'\\]/}"
   if [[ "${_rm_x}" == *[Ff][Ii][Nn][Dd]* ]] && [[ "${_rm_x}" == *-delete* || "${_rm_x}" == *-exec* || "${_rm_x}" == *-ok* ]]; then
-    _find_del "${_seg}"
+    _find_del "${_seg}" "${_msegarr[_si]-}"
   fi
   if grep -qiE '\brm\b' <<< "${_seg}"; then
     _seen_rm=false
@@ -2618,8 +2634,10 @@ _git_cmd() {
 
 # _gh_quo <индекс> — 0, если слово gh в кавычках ('gh auth token' — шаблон
 # grep/rg, "gh browse" в echo) — текст, а не команда; bash -c "gh …" (-c, -lc
-# после имени оболочки) — команда, grep -c 'gh …' — текст.
+# после имени оболочки) — команда, grep -c 'gh …' — текст. Слово gh не в начале
+# кавычек — текст, только если это шаблон grep/rg (класс T маски, 2.38.0).
 _gh_quo() {
+  [[ "${_gm[$1]}" != $'\x1e'* ]] || return 0
   [[ "${_gr[$1]}" == [\"\']gh || "${_gr[$1]}" == [\"\']/*/gh ]] || return 1
   (($1 > 1)) || return 0
   [[ "${_gr[$1 - 1]}" != -*c || "${_gr[$1 - 2]}" != *sh ]]
@@ -2651,19 +2669,25 @@ _git_run() {
   done
 }
 
-# _git_scan <сегмент> — слова сегмента в _gr (исходные) и _gw (для
-# опознания); слово & (фоновый запуск) завершает команду.
+# _git_scan <сегмент> <его маска> — слова сегмента в _gr (исходные) и _gw (для
+# опознания), их маска — в _gm; слово & (фоновый запуск) завершает команду.
 _git_scan() {
-  local -a raw=()
-  local r t
+  local -a raw=() mw=()
+  local r t j=-1
   read -ra raw <<< "$1"
+  read -ra mw <<< "$2"
+  # раскладка разошлась — без маски (все слова судятся)
+  ((${#mw[@]} == ${#raw[@]})) || mw=("${raw[@]}")
   _gw=()
   _gr=()
+  _gm=()
   for r in "${raw[@]}"; do
+    j=$((j + 1))
     if [[ "${r}" == "&" ]]; then
       _git_run
       _gw=()
       _gr=()
+      _gm=()
       continue
     fi
     t="${r//[\"\'\\\`()\{\}]/}"
@@ -2672,6 +2696,7 @@ _git_scan() {
     if [[ "${t}" =~ ^[\$\<\>]+ ]]; then t="${t:${#BASH_REMATCH[0]}}"; fi
     _gw+=("${t}")
     _gr+=("${r}")
+    _gm+=("${mw[j]}")
   done
   _git_run
 }
@@ -2684,13 +2709,15 @@ LC_ALL=C
 _gbud=20000
 _gbig="команда со словом git или gh слишком длинная для разбора правил git/gh (> 16 КБ или 20 000 слов) — разбейте её на несколько вызовов"
 _gnet=""
-# Слово gh (2.18.0): правила gh идут тем же разбором слов, что git.
-_ghre='(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)'
 if [[ "${_segtext,,}" == *git* || "${_segtext}" =~ ${_ghre} ]]; then
   mapfile -t _glines <<< "${_segtext}"
+  mapfile -t _gmlines <<< "${_qs_mtext}"
+  _gli=-1
   for _gline in "${_glines[@]}"; do
+    _gli=$((_gli + 1))
     [[ "${_gline,,}" == *git* || "${_gline}" =~ ${_ghre} ]] || continue
     IFS=$'\x1f' read -ra _gsegs <<< "${_gline}"
+    IFS=$'\x1f' read -ra _gmsegs <<< "${_gmlines[_gli]-}"
     _gk=0
     # export в той же строке, что команда git/gh, — присваивания в _gl_exp,
     # судятся после строки, если в ней была команда (_gl_hit).
@@ -2698,6 +2725,7 @@ if [[ "${_segtext,,}" == *git* || "${_segtext}" =~ ${_ghre} ]]; then
     _gl_exp=()
     while ((_gk < ${#_gsegs[@]})); do
       _gseg="${_gsegs[_gk]}"
+      _gms="${_gmsegs[_gk]-}"
       _gk=$((_gk + 1))
       if [[ "${_gseg}" == *export* || "${_gseg}" == *declare* || "${_gseg}" == *typeset* ]]; then
         _env_exp "${_gseg}"
@@ -2709,13 +2737,20 @@ if [[ "${_segtext,,}" == *git* || "${_segtext}" =~ ${_ghre} ]]; then
       # разделителем (a\;b — разделитель экранирован).
       while ((_gk < ${#_gsegs[@]})) && { ((_gq % 2 || _ga % 2 || _gb % 2 || _go > _gc || _gbo > _gbc)) || [[ "${_gseg}" == *\\ ]]; }; do
         # Экранированный разделитель — часть слова: склеить буквой, не пробелом.
-        if [[ "${_gseg}" == *\\ ]]; then _gseg+="_${_gsegs[_gk]}"; else _gseg+=" ${_gsegs[_gk]}"; fi
+        # Маска склеивается так же — слова остаются выровненными.
+        if [[ "${_gseg}" == *\\ ]]; then
+          _gseg+="_${_gsegs[_gk]}"
+          _gms+="_${_gmsegs[_gk]-}"
+        else
+          _gseg+=" ${_gsegs[_gk]}"
+          _gms+=" ${_gmsegs[_gk]-}"
+        fi
         _git_cnt "${_gsegs[_gk]}"
         _gk=$((_gk + 1))
       done
       _gnet+="${_gseg}"$'\n'
       if ((${#_gseg} > 16384)); then block "${_gbig}"; fi
-      _git_scan "${_gseg}"
+      _git_scan "${_gseg}" "${_gms}"
       ((_gbud >= 0)) || block "${_gbig}"
     done
     if ((_gl_hit)); then
