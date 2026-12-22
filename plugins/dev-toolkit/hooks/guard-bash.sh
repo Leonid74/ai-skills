@@ -1726,7 +1726,8 @@ _qscan() {
           nm=1
         elif ((q == 0 || sh)); then
           mk+="${tok}"
-          fl+="${tok}"
+          # & и # внутри строки оболочки (-exec sh -c '…') — её дело, не граница find
+          if ((q)); then fl+="${tok//[&#]/_}"; else fl+="${tok}"; fi
           if ((_qs_mk && q == 0)); then _qcmd "${lit}"; fi
         else
           # shellcheck disable=SC2016 # '$(' и '`' — литералы для поиска

@@ -48,18 +48,19 @@ expect_msg() {
   fi
 }
 
-# expect_fast <ожидаемый_код> <секунд> <текст команды> — код выхода и потолок
-# времени: разбор с квадратичным или кубическим ростом его не проходит (за
-# таймаутом хук команду не блокирует). Превышение — код 124.
+# expect_fast <ожидаемый_код> <секунд CPU> <текст команды> — код выхода в пределах потолка
+# процессорного времени: разбор с квадратичным или кубическим ростом его не проходит
+# (за таймаутом хук команду не блокирует). Потолок — CPU, а не часы: занятая машина
+# его не съедает. Превышение — код 137 (SIGKILL).
 expect_fast() {
   local _want="$1" _sec="$2" _cmd="$3" _got=0
   jq -cn --arg c "${_cmd}" '{tool_input: {command: $c}}' \
-    | timeout "${_sec}" bash "${_hook}" > /dev/null 2>&1 || _got=$?
+    | (ulimit -t "${_sec}" && exec bash "${_hook}") > /dev/null 2>&1 || _got=$?
   if [[ "${_got}" -eq "${_want}" ]]; then
     _pass=$((_pass + 1))
   else
     _fail=$((_fail + 1))
-    printf 'FAIL: ожидался код %s за %s с, получен %s: %s…\n' "${_want}" "${_sec}" "${_got}" "${_cmd:0:60}"
+    printf 'FAIL: ожидался код %s за %s с CPU, получен %s: %s…\n' "${_want}" "${_sec}" "${_got}" "${_cmd:0:60}"
   fi
 }
 
@@ -2168,10 +2169,10 @@ expect 0 'env | grep -i "^x" -c'
 expect 0 'env | grep --ignore-case -c x'
 expect 0 'echo a
 env | grep -c X'
-# состояние команды — по токенам: разбор на каждой кавычке был кубическим (2 КБ — 18 с), а
-# недочитанное первое слово из кавычек или \ — квадратичным
-expect_fast 0 10 "org=x $(printf "X='a' %.0s" {1..330})grep 'a|gh' f"
-expect_fast 2 15 "grep 'a|gh' f; find /home/x -delete; A=$(printf '\\%.0s' {1..32000})"
+# состояние команды — по токенам: разбор на каждой кавычке был кубическим (2 КБ — 7 с CPU
+# против 0,4), а недочитанное первое слово из кавычек или \ — квадратичным (24 против 4)
+expect_fast 0 3 "org=x $(printf "X='a' %.0s" {1..330})grep 'a|gh' f"
+expect_fast 2 12 "grep 'a|gh' f; A=$(printf '\\%.0s' {1..32000})"
 
 # Ревью 2.38.0, проход 2
 # вызов find целиком: комментарий, & вплотную, & в кавычках, строка оболочки в -exec
@@ -2184,6 +2185,9 @@ expect 2 'find /home/x -name '\''a|b'\'' 2>&1 -delete'
 expect 2 'find /home/x -name '\''a|b'\'' &>/dev/null -delete'
 expect 2 'find /home/x -name '\''a|b'\'' -delete& wait'
 expect 2 'find /home/x -name '\''a&b|c'\'' -delete'
+expect 2 'find /home/x -name a\&b -name '\''c|d'\'' -delete'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''cp "$1" /y& rm "$1"'\'' _ {} \;'
+expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''echo x # y'\'' _ {} + -delete'
 expect 2 'find /home/x -name '\''a|b'\'' -delete & wait'
 expect 2 'find /home/x -name '\''a|b'\'' -exec sh -c '\''rm -rf "$1"'\'' _ {} \;'
 # маска: --pre= и --pre в кавычках, редиректы до шаблона, сброс скобок на границе, путь к gh
