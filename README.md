@@ -1200,7 +1200,7 @@ ai-skills/
         └── hooks/
             ├── hooks.json            ← регистрация хуков (PreToolUse, PostToolUse, PostToolUseFailure, SessionStart,
             │                            Notification, Stop)
-            ├── guard-bash.sh         ← PreToolUse: деструктивные команды + секреты
+            ├── guard-bash.sh         ← PreToolUse: деструктивные команды + секреты (шаблон grep/rg в кавычках — текст)
             ├── notify-sound.sh       ← Notification/Stop: звуковое уведомление
             ├── post-compact-reminder.sh ← SessionStart(compact; startup|clear): рабочие файлы .dev/, активные задачи,
             │                            формат файлов состояния, стопка HANDOFF; PostToolUse(Edit|Write|MultiEdit —
