@@ -982,6 +982,7 @@ set -f
 # сводятся в \x1f — нарезка та же, что прежний один проход (&&/||/;/| не
 # пересекаются). _segsep[i] начинается с метки разделителя перед сегментом i
 # (перевод строки и начало команды — без метки).
+# Та же нарезка с меткой || повторена в _env_cnt — менять обе.
 _segtext="${_code//$'\\\n'/ }"
 _segtext="${_segtext//[$'\x1c\x1d\x1e\x1f']/_}"
 _segtext="$(printf '%s\n' "${_segtext}" | sed -E 's/&&/\x1e/g; s/\|\|/\x1c/g; s/;/\x1d/g; s/\|/\x1c/g')"
@@ -1431,7 +1432,8 @@ _find_del() {
     _rm_unq "${w[i],,}"
     _uq="${_uq%%[<>]*}"
     [[ "${_uq}" == find || "${_uq}" == */find ]] || continue
-    [[ "${mw[i]}" != $'\x1e'* ]] || continue
+    # и слово, с которого кавычка шаблона начинается ('find')
+    [[ "${mw[i]#[\"\']}" != $'\x1e'* ]] || continue
     if ((${#f[@]})); then
       # find аргументом (-name find) — не команда; вложенный — после -exec
       case "${w[i-1]}" in
@@ -1524,50 +1526,78 @@ _find_del() {
 #
 # Ещё три выхода автомата (2.38.0); смысл _qs_in они не меняют:
 # - _qs_pk[сегмент] — номер куска нарезки (_segarr), которому принадлежит сегмент;
-# - _qs_pin[кусок] — 1, если кусок начат внутри кавычек не строки оболочки:
-#   разделитель перед ним — часть аргумента. Обнуляется там же, где _qs_in;
-# - _qs_mtext — копия _segtext с маской: содержимое кавычек, кроме пробелов,
-#   табуляций и меток нарезки, заменено байтом класса — \x1e (T, шаблон grep,
-#   egrep, fgrep и rg без --pre) или \x1d (O, прочие кавычки); строка оболочки
-#   (sh/bash -c, ssh <хост>, eval) — команды, без маски. Слова маски и
-#   _segtext выровнены (те же пробелы и метки). Строится, только если нужна
-#   правилам (_qs_mk=1), иначе равна _segtext.
+# - _qs_mtext — копия _segtext с маской: содержимое шаблона grep, egrep, fgrep и
+#   rg без --pre (класс T — текст, не команда), кроме пробелов, табуляций и меток
+#   нарезки, заменено байтом \x1e. Слова маски и _segtext выровнены. Строится при
+#   _qs_mk=1, иначе равна _segtext;
+# - _qs_unit[кусок] — вызов целиком, если нарезка разрезала его внутри кавычек:
+#   начат в этом куске, содержимое кавычек не строки оболочки — одно слово (пробелы
+#   и разделители — буквой _, шаблон T — маской). Строится при _qs_un=1.
 # Класс T — только если кавычку открыла сама команда-читатель: имя — первое слово
-# после присваиваний от последнего разделителя вне кавычек (_qread), и в тексте
-# команды до кавычки нет незакрытой подстановки. Строка без маски (fail-closed:
-# маска только снимает блоки) — незакрытая к концу строки кавычка, > 8 КБ, $'…',
-# $( или обратная кавычка внутри кавычек; после строки с незакрытой кавычкой
-# класса T до конца команды нет — открыта ли кавычка bash, автомат уже не знает.
+# после присваиваний от последней границы команды вне кавычек (разделитель, & — и
+# вплотную к слову), и в тексте команды до кавычки нет незакрытой подстановки.
+# Маска только снимает блоки, поэтому fail-closed: её нет в строке с незакрытой к
+# концу кавычкой, > 8 КБ, с $'…', с $( или обратной кавычкой внутри кавычек; после
+# строки с незакрытой кавычкой класса T до конца команды нет — открыта ли кавычка
+# bash, автомат уже не знает. _qs_unit, наоборот, только прибавляет блоки: его нет
+# лишь в строке > 8 КБ. Состояние команды ведётся по токенам, без перечитывания
+# накопленного текста: проход по нему на каждой кавычке был кубическим (ревью
+# 2.38.0: 2 КБ присваиваний — 19 с, а за таймаутом хук команду не блокирует).
 _qsh_re='(^|[[:space:]/;(])((ba|da|z|k)?sh([[:space:]]+[^[:space:]]+)*[[:space:]]+-[A-Za-z]*c[A-Za-z]*|ssh([[:space:]]+[^[:space:]]+)+|eval)[[:space:]]*$'
-# _qread <текст команды до кавычки вне кавычек> — 0, если команда — читатель
-# текста (класс T).
-_qread() {
-  local x="$1" w o c b
-  while [[ "${x}" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+(.*)$ ]]; do x="${BASH_REMATCH[1]}"; done
-  read -r w _ <<< "${x}"
-  case "${w##*/}" in
-    grep | egrep | fgrep) ;;
-    rg) [[ "$1" != *--pre* ]] || return 1 ;;
-    *) return 1 ;;
+
+# _qcmd <текст вне кавычек> — состояние команды для класса T: _qc_w — имя (пусто —
+# ещё не дочитано, t — читатель, n — нет), _qc_b — недочитанное начало, _qc_p —
+# разность скобок, _qc_t — чётность обратных кавычек, _qc_a — скобки или обратные
+# кавычки были, _qc_e — был \.
+_qcmd() {
+  local x="$1" y
+  if [[ "${x}" == *'&'* ]]; then
+    # & вплотную к слову (f& cmd) — граница команды; >&, <&, &> — редирект
+    y="${x//[<>]&/__}"
+    y="${y//&>/__}"
+    if [[ "${y}" == *'&'* ]]; then
+      _qc_w="" _qc_b="" _qc_p=0 _qc_t=0 _qc_a=0 _qc_e=0
+      x="${y##*&}"
+    fi
+  fi
+  if [[ "${x}" == *[\(\)\`]* ]]; then
+    _qc_a=1
+    y="${x//[!(]/}"
+    _qc_p=$((_qc_p + ${#y}))
+    y="${x//[!)]/}"
+    _qc_p=$((_qc_p - ${#y}))
+    y="${x//[!\`]/}"
+    _qc_t=$(((_qc_t + ${#y}) % 2))
+  fi
+  if [[ "${x}" == *\\* ]]; then _qc_e=1; fi
+  [[ -z "${_qc_w}" ]] || return 0
+  _qc_b+="${x}"
+  while [[ "${_qc_b}" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+(.*)$ ]]; do _qc_b="${BASH_REMATCH[1]}"; done
+  [[ "${_qc_b}" =~ ^[[:space:]]*([^[:space:]]+)[[:space:]] ]] || return 0
+  _qc_w=n
+  case "${BASH_REMATCH[1]##*/}" in
+    grep | egrep | fgrep) _qc_w=t ;;
+    rg) ((_qs_pre)) || _qc_w=t ;;
+    *) ;;
   esac
-  # незакрытая подстановка или группа: кавычка может быть чужой команды
-  o="${1//[!(]/}"
-  c="${1//[!)]/}"
-  b="${1//[!\`]/}"
-  [[ "${#o}" -eq "${#c}" && $((${#b} % 2)) -eq 0 ]] || return 1
-  [[ "$1" != *\\* || -z "${o}${c}${b}" ]]
+  _qc_b=""
 }
 
 _qscan() {
   local tok q=0 sh=0 esc=0 cur="" pre="" in=0 lo=0 ln=0 len=0 k
-  local cmd="" cls="" ol="" mk="" nm=0 ml=0 pc=0 pl=0
-  local -a toks=()
+  local cls="" mk="" nm=0 ml=0 pc=0 us=0 um=0 fl=""
+  local _qc_w="" _qc_b="" _qc_p=0 _qc_t=0 _qc_a=0 _qc_e=0 _qs_pre=0
+  local -a toks=() lines=()
   _qs_seg=()
   _qs_in=()
   _qs_ln=()
   _qs_pk=()
-  _qs_pin=(0)
+  _qs_unit=()
   _qs_mtext=""
+  if ((_qs_mk)); then
+    mapfile -t lines <<< "${_segtext}"
+    if [[ "${_segtext}" =~ --pre([[:space:]=]|$) ]]; then _qs_pre=1; fi
+  fi
   # \x1c — конец строки, \x1d — одиночный & (байты \x1c–\x1e в _segtext
   # заменены нарезкой на \x1f).
   tok="$(sed -E -e 's/[\x1f"'"'"'\\]/\n&\n/g' -e 's/(^|[ \t\n])&([ \t\n]|$)/\1\n\x1d\n\2/g' -e 's/$/\n\x1c/' <<< "${_segtext}")"
@@ -1582,26 +1612,28 @@ _qscan() {
         _qs_pk+=("${pc}")
         if ((q || len > 8192)); then
           for ((k = lo; k < ${#_qs_in[@]}; k++)); do _qs_in[k]=0; done
-          for ((k = pl; k <= pc; k++)); do _qs_pin[k]=0; done
           nm=1
         fi
-        if ((q)); then ml=1; fi
-        if ((nm)); then mk="${ol}"; fi
-        _qs_mtext+="${mk}"$'\n'
+        if ((_qs_mk)); then
+          if ((q)); then ml=1; fi
+          if ((nm)); then mk="${lines[ln]-}"; fi
+          _qs_mtext+="${mk}"$'\n'
+        fi
+        if ((um && len <= 8192)); then _qs_unit[us]="${fl}"; fi
         ln=$((ln + 1))
         lo=${#_qs_seg[@]}
         pc=$((pc + 1))
-        pl=${pc}
-        _qs_pin[pc]=0
-        q=0 sh=0 esc=0 in=0 len=0 cur="" pre="" cmd="" cls="" ol="" mk="" nm=0
+        us=${pc}
+        q=0 sh=0 esc=0 in=0 len=0 cur="" pre="" cls="" mk="" nm=0 um=0 fl=""
+        _qc_w="" _qc_b="" _qc_p=0 _qc_t=0 _qc_a=0 _qc_e=0
         ;;
       $'\x1f' | $'\x1d')
         len=$((len + 1))
         # & в кавычках (не строки оболочки) и \& — литерал, не граница.
         if [[ "${tok}" == $'\x1d' ]] && ((esc || (q && !sh))); then
           cur+="&"
-          ol+="&"
           mk+="${cls:-&}"
+          fl+="_"
           esc=0
           continue
         fi
@@ -1612,29 +1644,36 @@ _qscan() {
         if ((q && !sh)); then in=1; else in=0; fi
         if [[ "${tok}" == $'\x1f' ]]; then
           pc=$((pc + 1))
-          _qs_pin[pc]=${in}
-          ol+="${tok}"
           mk+="${tok}"
+          if ((in)); then
+            um=1
+            fl+="_"
+          else
+            if ((um && len <= 8192)); then _qs_unit[us]="${fl}"; fi
+            us=${pc} um=0 fl=""
+          fi
         else
-          ol+="&"
+          # & — граница команды и для вызова целиком: слова после неё — не пути find
           mk+="&"
+          if ((um && len <= 8192)); then _qs_unit[us]="${fl}"; fi
+          us=${pc} um=0 fl=""
         fi
         # команда продолжается, только если разделитель стоял в кавычках
-        if ((!in)); then cmd=""; fi
+        if ((!in)); then _qc_w="" _qc_b="" _qc_p=0 _qc_t=0 _qc_a=0 _qc_e=0; fi
         esc=0 cur="" pre=""
         ;;
       \\)
         len=$((len + 1))
         cur+="${tok}"
-        ol+="${tok}"
         mk+="${cls:-${tok}}"
-        if ((q == 0)); then cmd+="${tok}"; fi
+        fl+="${tok}"
+        if ((_qs_mk && q == 0)); then _qcmd "${tok}"; fi
         if ((q != 1)); then esc=$((!esc)); fi
         ;;
       \' | \")
         len=$((len + 1))
         cur+="${tok}"
-        ol+="${tok}"
+        fl+="${tok}"
         if ((esc)); then
           mk+="${cls:-${tok}}"
           esc=0
@@ -1644,20 +1683,12 @@ _qscan() {
           if [[ "${tok}" == \' ]]; then q=1; else q=2; fi
           sh=0
           if [[ "${pre}" == *sh* || "${pre}" == *eval* ]] && [[ "${pre}" =~ ${_qsh_re} ]]; then sh=1; fi
-          if ((!_qs_mk)); then
-            cls=""
-          elif ((sh)); then
-            cls=""
-          else
-            cls=$'\x1d'
-            # shellcheck disable=SC2310 # _qread — условие
-            if ((!ml && len <= 8192)) && [[ "${cmd}" == *grep* || "${cmd}" == *rg* ]] && _qread "${cmd}"; then cls=$'\x1e'; fi
-          fi
+          if [[ "${_qc_w}" == t ]] && ((!sh && !ml && _qc_p == 0 && _qc_t == 0 && !(_qc_a && _qc_e))); then cls=$'\x1e'; fi
         elif [[ (${q} -eq 1 && "${tok}" == \') || (${q} -eq 2 && "${tok}" == \") ]]; then
           q=0 sh=0
           mk+="${tok}"
           cls=""
-          cmd+="Q"
+          if ((_qs_mk)); then _qcmd Q; fi
           pre+="Q"
           if ((${#pre} > 512)); then pre="${pre: -256}"; fi
         else
@@ -1667,54 +1698,57 @@ _qscan() {
       *)
         len=$((len + ${#tok}))
         cur+="${tok}"
-        ol+="${tok}"
         esc=0
         if ((q == 0)); then
-          mk+="${tok}"
-          cmd+="${tok}"
           pre+="${tok}"
           if ((${#pre} > 512)); then pre="${pre: -256}"; fi
-        elif [[ -n "${cls}" ]]; then
+        fi
+        # строка > 8 КБ — без маски и без единиц: дальше её не строить (замена по
+        # байтам на длинном токене квадратична)
+        if ((len > 8192)); then
+          nm=1
+        elif ((q == 0 || sh)); then
+          mk+="${tok}"
+          fl+="${tok}"
+          if ((_qs_mk && q == 0)); then _qcmd "${tok}"; fi
+        else
           # shellcheck disable=SC2016 # '$(' и '`' — литералы для поиска
           if [[ "${tok}" == *'$('* || "${tok}" == *'`'* ]]; then nm=1; fi
-          mk+="${tok//[!$' \t']/${cls}}"
-        else
-          mk+="${tok}"
+          if [[ -n "${cls}" ]]; then
+            mk+="${tok//[!$' \t']/${cls}}"
+            fl+="${cls}"
+          else
+            mk+="${tok}"
+            fl+="${tok//[$' \t']/_}"
+          fi
         fi
         ;;
     esac
   done
-  # Маска обязана совпадать с текстом по длине и меткам — иначе её нет.
+  # Маска обязана совпадать с текстом по длине — иначе её нет (метки она копирует
+  # токен в токен; сверка меток вырезанием прочих байтов была квадратичной).
   _qs_mtext="${_qs_mtext%$'\n'}"
-  if ((_qs_mk)); then
-    if ((${#_qs_mtext} != ${#_segtext})) ||
-      [[ "${_qs_mtext//[!$'\x1f\n']/}" != "${_segtext//[!$'\x1f\n']/}" ]]; then
-      _qs_mtext="${_segtext}"
-    fi
-  else
-    _qs_mtext="${_segtext}"
-  fi
+  if ((!_qs_mk || ${#_qs_mtext} != ${#_segtext})); then _qs_mtext="${_segtext}"; fi
 }
 
 _lc_was="${LC_ALL-__unset__}"
 LC_ALL=C
-# _find_unit — вызов find целиком, если нарезка разрезала его внутри кавычек
+# _fd_act <текст без кавычек> — 0, если в нём есть действие find, удаляющее или
+# запускающее команду. Набор действий — здесь и в _rm_trig (учёт /tmp): менять оба.
+_fd_act() {
+  [[ "$1" == *-delete* || "$1" == *-exec* || "$1" == *-ok* ]]
+}
+
+# _find_unit <вызов целиком> — find, который нарезка разрезала внутри кавычек
 # (2.38.0): find /x -name 'a|b' -delete распадается на куски «find» и «-delete», и
-# порознь правило find их не судит. Кусок _si и следующие куски, начатые внутри
-# кавычек не строки оболочки (_qs_pin), склеиваются и судятся В ДОБАВОК к кускам:
-# склейка только прибавляет блоки. Клей — буква, не пробел и не «;»: аргумент
-# -name 'a|b' остаётся одним словом, а хвост кавычки не становится путём.
+# порознь правило find их не судит. Вызов собрал _qscan (_qs_unit): содержимое
+# кавычек — одно слово, поэтому find или rm в тексте чужих кавычек — не команда, а
+# пробел в -name 'a | b' не даёт лишнего пути. Судится В ДОБАВОК к кускам — только
+# прибавляет блоки.
 _find_unit() {
-  local u="$1" m="${_msegarr[_si]-}" j=$((_si + 1)) x
-  while ((j < ${#_segarr[@]})) && ((${_qs_pin[j]:-0})); do
-    u+="_${_segarr[j]}"
-    m+="_${_msegarr[j]-}"
-    j=$((j + 1))
-  done
-  x="${u//[\"\'\\]/}"
-  [[ "${x}" == *[Ff][Ii][Nn][Dd]* ]] || return 0
-  [[ "${x}" == *-delete* || "${x}" == *-exec* || "${x}" == *-ok* ]] || return 0
-  _find_del "${u}" "${m}"
+  local x="${1//[\"\'\\]/}"
+  # shellcheck disable=SC2310 # _fd_act — условие
+  if [[ "${x}" == *[Ff][Ii][Nn][Dd]* ]] && _fd_act "${x}"; then _find_del "$1" "$1"; fi
 }
 
 # Автомат кавычек — до правил rm/find: его выходы читают и они, и правила git/gh,
@@ -1726,7 +1760,8 @@ _ghre='(^|[^[:alnum:]_.-])gh([^[:alnum:]_.-]|$)'
 _rm_x="${_code//[\"\'\\]/}"
 _rm_x="${_rm_x,,}"
 _find_on=false
-if [[ "${_rm_x}" == *find* ]] && [[ "${_rm_x}" == *-delete* || "${_rm_x}" == *-exec* || "${_rm_x}" == *-ok* ]]; then _find_on=true; fi
+# shellcheck disable=SC2310 # _fd_act — условие
+if [[ "${_rm_x}" == *find* ]] && _fd_act "${_rm_x}"; then _find_on=true; fi
 _qs_mk=0
 if [[ "${_segtext}" == *grep* || "${_segtext}" == *rg* ]]; then
   if ${_find_on} || [[ "${_segtext}" =~ ${_ghre} ]]; then _qs_mk=1; fi
@@ -1753,12 +1788,11 @@ _si=-1
 while IFS= read -r _seg; do
   _si=$((_si + 1))
   _rm_track "${_seg}"
-  if ${_find_on} && ((!${_qs_pin[_si]:-0} && ${_qs_pin[_si + 1]:-0})); then
-    _find_unit "${_seg}"
-  fi
+  if ${_find_on} && [[ -n "${_qs_unit[_si]-}" ]]; then _find_unit "${_qs_unit[_si]}"; fi
   _fd=false
   _rm_x="${_seg//[\"\'\\]/}"
-  if [[ "${_rm_x}" == *[Ff][Ii][Nn][Dd]* ]] && [[ "${_rm_x}" == *-delete* || "${_rm_x}" == *-exec* || "${_rm_x}" == *-ok* ]]; then
+  # shellcheck disable=SC2310 # _fd_act — условие
+  if [[ "${_rm_x}" == *[Ff][Ii][Nn][Dd]* ]] && _fd_act "${_rm_x}"; then
     _find_del "${_seg}" "${_msegarr[_si]-}"
   fi
   if grep -qiE '\brm\b' <<< "${_seg}"; then
@@ -1938,12 +1972,16 @@ while IFS= read -r _seg; do
     _g_sub=false    # git: read-only подкоманда (diff/log/blame/show); gh: "pr"
     _g_leaf=false   # gh: после "pr" найден leaf diff|view (git не использует)
     _g_hit=""       # первый найденный опасный подфлаг (для текста блокировки)
+    read -ra _g_mw <<< "${_msegarr[_si]-}"
+    _gi=-1
     for _tok in ${_seg}; do
+      _gi=$((_gi + 1))
       _tok_lc="${_tok,,}"
       if [[ -z "${_g_cmd}" ]]; then
         case "${_tok_lc}" in
           git|*/git) _g_cmd="git" ;;
-          gh|*/gh)   _g_cmd="gh" ;;
+          # слово gh в шаблоне grep/rg (класс T маски, 2.38.0) — текст
+          gh|*/gh)   [[ "${_g_mw[_gi]-}" == $'\x1e'* ]] || _g_cmd="gh" ;;
           *) ;;
         esac
         continue
@@ -2659,7 +2697,7 @@ _git_cmd() {
 # после имени оболочки) — команда, grep -c 'gh …' — текст. Слово gh не в начале
 # кавычек — текст, только если это шаблон grep/rg (класс T маски, 2.38.0).
 _gh_quo() {
-  [[ "${_gm[$1]}" != $'\x1e'* ]] || return 0
+  [[ "${_gm[$1]#[\"\']}" != $'\x1e'* ]] || return 0
   [[ "${_gr[$1]}" == [\"\']gh || "${_gr[$1]}" == [\"\']/*/gh ]] || return 1
   (($1 > 1)) || return 0
   [[ "${_gr[$1 - 1]}" != -*c || "${_gr[$1 - 2]}" != *sh ]]
@@ -2809,13 +2847,16 @@ _env_cnt() {
   local n=$(($1 + 1)) s x w i=0
   local -a kinds=() gw=()
   ((n < ${#_qs_seg[@]} && _qs_ln[n] == _qs_ln[$1] && _qs_in[n] == 0 && _qs_pk[n] == _qs_pk[$1] + 1)) || return 1
+  # та же нарезка, что у _segtext (те же замены и порядок кусков) — менять обе
   s="${_code//$'\\\n'/ }"
   s="${s//[$'\x1b\x1c\x1d\x1e\x1f']/_}"
   s="$(printf '%s\n' "${s}" | sed -E 's/&&/\n\x1e/g; s/\|\|/\n\x1b/g; s/;/\n\x1d/g; s/\|/\n\x1c/g')"
   mapfile -t kinds <<< "${s}"
   [[ "${kinds[_qs_pk[n]]-}" == $'\x1c'* ]] || return 1
   x="${_qs_seg[n]}"
-  while [[ "${x}" =~ ^([^\"\']*)(\'[^\']*\'|\"[^\"\$\`\\]*\")(.*)$ ]]; do x="${BASH_REMATCH[1]}Q${BASH_REMATCH[3]}"; done
+  # закрытые кавычки — одним словом; одним проходом sed: цикл регексом был
+  # квадратичным (ревью 2.38.0)
+  x="$(sed -E "s/'[^']*'|\"[^\"\$\`\\\\]*\"/Q/g" <<< "${x}")"
   # кавычка, не закрытая в куске ('^A|^B'), — дальше не читать
   x="${x%%[\"\']*}"
   read -ra gw <<< "${x}"
@@ -2823,6 +2864,8 @@ _env_cnt() {
   [[ "${gw[i]-}" == grep || "${gw[i]-}" == */grep ]] || return 1
   for ((i++; i < ${#gw[@]}; i++)); do
     w="${gw[i]}"
+    # комментарий и & вплотную к слову — дальше не слова grep
+    [[ "${w}" != '#'* && "${w}" != *'&'* ]] || return 1
     case "${w}" in
       --count) return 0 ;;
       --ignore-case | --invert-match | --extended-regexp | --fixed-strings | --word-regexp | --line-regexp) ;;
@@ -2896,7 +2939,8 @@ for ((_ek = 0; _ek < ${#_qs_seg[@]}; _ek++)); do
     case "${_c0}:${_t}" in
       env:-u|env:--unset|env:-C|env:--chdir) _skip=true ;;
       env:*=*) ;;
-      # env --version/--help печатает справку и выходит (№67)
+      # env --version/--help печатает справку и выходит (№67); с другими опциями
+      # слово может быть значением (env -0u --help) — не справка
       env:--version|env:--help) _ehelp=true ;;
       *:-*) ;;
       *) _only_flags=false; break ;;
@@ -2907,7 +2951,7 @@ for ((_ek = 0; _ek < ${#_qs_seg[@]}; _ek++)); do
       if ${_only_flags}; then
         if [[ "${_c0r}" == env ]]; then
           # shellcheck disable=SC2310 # _env_cnt — условие
-          if ${_ehelp} || _env_cnt "${_ek}"; then continue; fi
+          if { ${_ehelp} && ((${#_args[@]} == 1)); } || _env_cnt "${_ek}"; then continue; fi
           block "вывод переменных окружения (env без аргументов) может раскрыть секреты; имена — compgen -e, наличие — [ -n \"\$ИМЯ\" ], счёт — env | grep -c …"
         fi
         block "вывод переменных окружения (${_c0r} без аргументов) может раскрыть секреты"
