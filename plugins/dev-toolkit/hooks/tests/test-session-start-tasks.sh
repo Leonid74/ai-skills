@@ -2875,6 +2875,11 @@ hsize_cases() {
   check "${_n}: метки и размер — код 2" rc2
   check "${_n}: метки и размер — две причины, каждая своей строкой" err_exact \
     "${_post_head}${_hpost/HANDOFF-x.md/HANDOFF-s.md}${_hst2}. ${_hrule} ${_hpost_tail}"$'\n'"${_post_head}${_hsz_head}стало ${_sz} байт, было $((_sz - 600)) (порог 12288). ${_hsz_rule} ${_hsz_tail}"
+  # под git — не судится (последним: дальше _hf функции — файл репозитория)
+  local _hf="${_gr}/.dev/HANDOFF-x.md"
+  put_block 12800
+  run_hook "${_gr}" post-edit "$(evr a "${_new}")"
+  check "${_n}: файл под git — код 0" rc0
 }
 hsize_cases системный
 each_awk hsize_vectors
@@ -2898,11 +2903,6 @@ check '15н: блок за окном 64 КБ файла, рост выше по
 put_block 12800 $'## Ниже\n\nтекст\n'
 run_hook "${p}" post-edit "$(evr a "${_new}")"
 check '15н: граница — правка вне блока чуть выше порога даёт сигнал' rc2
-# под git — не судится
-_hf="${_gr}/.dev/HANDOFF-x.md"
-put_block 12800
-run_hook "${_gr}" post-edit "$(evr a "${_new}")"
-check '15н: файл под git — код 0' rc0
 
 # --- 16. файл списка — симлинк: не читается ---
 p="$(new_project link)"
