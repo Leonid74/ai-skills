@@ -863,7 +863,7 @@ expect 2 'git -c user.name=a\;b clean -fdx'
 # путь под /tmp в переменной, присвоенной в той же команде
 expect 0 'S=/tmp/claude-1001/x/scratchpad; rm -rf $S/a'
 expect 0 'S=/tmp/claude-1001/x/scratchpad; rm -rf "$S"/a "$S/b" ${S}/c'
-expect 2 'S=/tmp/x && D=$S/y && rm -rf $D'                # присваивание после && — x
+expect 0 'S=/tmp/x && D=$S/y && rm -rf $D'                # цепочка && целиком (до 2.39.0 — x)
 expect 0 'export S=/tmp/x; rm -rf "$S"'
 expect 2 'S=/tmp/x; S=/home/y; rm -rf $S'                 # каждое присваивание — под /tmp
 expect 2 'S=/tmp/x; for S in /home/*; do rm -rf $S; done'
@@ -1025,7 +1025,7 @@ expect 2 'cd /tmp/x && "cd" /home && rm -rf a'
 expect 2 'S=/tmp/x; S+=/../..; rm -rf $S'
 expect 2 'S=/tmp/x; S[0]=/home; rm -rf $S'
 expect 0 "S=/tmp/x; echo a; set -e; ls \$S; rm -rf \$S/a"  # команды положительного списка
-expect 2 "S=/tmp/x; printf '%s\n' a; rm -rf \$S/a"           # вне списка — сброс, и printf без -v
+expect 0 "S=/tmp/x; printf '%s\n' a; rm -rf \$S/a"           # буквальный формат (до 2.39.0 — сброс)
 # 2.29.0: внешние программы из корпуса перед уборкой в /tmp — вывод работает (по вектору на слово)
 expect 0 'S=/tmp/x; du -sh "$S"; rm -rf $S/a'
 expect 0 'S=/tmp/x; sed -n 1p f; rm -rf $S/a'
@@ -1049,16 +1049,145 @@ expect 0 'S=/tmp/x; timeout 5 true; rm -rf $S/a'
 expect 0 'S=/tmp/x; command -v node; rm -rf $S/a'
 expect 0 'S=/tmp/x; command -V node; rm -rf $S/a'
 expect 0 'cd /tmp/x && git status && rm -rf a'
-# слово списка, а в сегменте триггер удаления: строку может исполнить другой процесс, там $S другая — сброс
+# слово списка, а в сегменте триггер удаления: строку может исполнить другой процесс, там $S другая — этот сегмент без учёта
 expect 2 "S=/tmp/x; ssh host 'sudo rm -rf \$S/*'"
 expect 2 "S=/tmp/x; timeout 60 ssh host 'sudo rm -rf \$S/a'"
 expect 2 "S=/tmp/x; docker exec c sh -c 'nice rm -rf \$S/a'"
 expect 2 'S=/tmp/x; ssh host rm -rf $S/a'                       # цена: $S раскроется здесь, хук не различает
-expect 2 'S=/tmp/x; git ls-files -z | timeout 9 xargs -0 rm -f; rm -rf $S/a'  # триггер в сегменте обёртки
+expect 0 'S=/tmp/x; git ls-files -z | timeout 9 xargs -0 rm -f; rm -rf $S/a'  # триггер — только свой сегмент (2.39.0)
 # command — только -v/-V; путь к программе списка — только перечисленный
 expect 2 'cd /tmp/x && command cd /home && rm -rf a'
 expect 2 'S=/tmp/x; command -p cp a b; rm -rf $S/a'
 expect 2 'S=/tmp/x; /tmp/git x; rm -rf $S/a'
+# 2.39.0: присваивание после && действует, пока дальше одни &&; иной разделитель, спецпеременная,
+# новое присваивание — как прежде x
+expect 0 'cd /p && S=/tmp/x && rm -rf $S && mkdir -p $S'
+expect 0 'cd /p && D=$(mktemp -d) && ls $D && rm -rf "$D"'
+expect 0 'cd /p && S=/tmp/x && T=$S/y && rm -rf $T/z'
+expect 0 'cd /p && S=/tmp/x && find "$S" -type f -delete'
+expect 2 'false && S=/tmp/x; rm -rf $S/y'
+expect 2 'cd /p && S=/tmp/x || true && rm -rf $S/y'
+expect 2 'cd /p && S=/tmp/x && S=/home/u && rm -rf $S'
+expect 2 'S=/home/u; cd /p && S=/tmp/x | cat && rm -rf $S/y'
+expect 2 'cd /p && S=/tmp/x && export S=/home/u && rm -rf $S'
+expect 2 'cd /p && S=/tmp/x && read S < f && rm -rf $S'
+expect 2 'cd /p && S=/tmp/../home && rm -rf $S'
+expect 2 'cd /p && UID=/tmp/x && rm -rf $UID/y'
+expect 2 'cd /p && PWD=/tmp/x && rm -rf $PWD/y'
+expect 2 'cd /p && S=/tmp/x && rm -rf $S/..'
+expect 2 'cd /p && S=/tmp/x && R=.. && rm -rf $S/$R'
+expect 2 $'cd /p && S=/tmp/x\nrm -rf $S/y'
+expect 2 'cd /p && D=$(mktemp -d) && rm -rf $D/x'
+expect 2 'cd /p && D=$(mktemp -d); rm -rf $D'
+expect 2 'cd /p && S=/tmp/x && (S=/home/u; rm -rf $S)'
+expect 2 'cd /p && S=/tmp/x & rm -rf $S/y'
+expect 2 '! cd /p && S=/tmp/x && rm -rf $S/y'
+expect 2 'cd /p && S=/tmp/x && S+=/../../home && rm -rf $S'
+expect 2 'cd /p && S=/tmp/x && find $S/../../home -delete'
+expect 2 'cd /p && S=/home/u && T=$S && rm -rf $T'
+expect 2 'cd /p && D=$(mktemp -d XXXXXX) && rm -rf $D'
+expect 2 "cd /p && S=/tmp/x && bash -c 'cd /; rm -rf \$S/y'"
+expect 2 'S=/tmp/x | cat; rm -rf $S/y'
+expect 2 'cd /p && UID=$(mktemp -d) && rm -rf $UID'
+expect 2 'cd /p && D=$(mktemp -d) | cat && rm -rf $D'
+# 2.39.0: sort, tr, wc, tar, bash, vendor/bin/phpunit — внешние программы (точные имена)
+expect 0 'S=/tmp/x; sort f | tr a b | wc -l; rm -rf $S/y'
+expect 0 'cd /p; S=/tmp/x; tar -xf a.tar; rm -rf "$S"'
+expect 0 'S=/tmp/x; T=1 bash tests/a.sh; rm -rf $S'
+expect 0 'S=/tmp/x; sort f; rm -rf $S/a'
+expect 0 'S=/tmp/x; tr a b < f; rm -rf $S/a'
+expect 0 'S=/tmp/x; wc -l f; rm -rf $S/a'
+expect 0 'S=/tmp/x; tar -tf a.tar; rm -rf $S/a'
+expect 0 'S=/tmp/x; bash a.sh; rm -rf $S/a'
+expect 0 'S=/tmp/x; vendor/bin/phpunit --filter X; rm -rf $S/a'
+expect 0 'S=/tmp/x; ./vendor/bin/phpunit; rm -rf $S/a'
+expect 2 'S=/tmp/x; sort f; S=/home/u; rm -rf $S'
+expect 2 'S=/tmp/x; bash -c "ls"; rm -rf $S/../../home'
+expect 2 "S=/tmp/x; bash -c 'cd /; rm -rf \$S/y'"
+expect 2 $'S=/tmp/x\nbash <<\'E\'\nrm -rf $S/y\nE'
+expect 2 'S=/tmp/x; sort f | xargs rm -rf'
+expect 2 'S=/tmp/x; . ./env.sh; rm -rf $S/y'
+expect 2 'S=/tmp/x; source env.sh; rm -rf $S/y'
+expect 2 'S=/tmp/x; eval "$X"; rm -rf $S/y'
+expect 2 'S=/tmp/x; unset S; rm -rf $S/y'
+expect 2 'sort() { S=/home/u; }; S=/tmp/x; sort; rm -rf $S'
+expect 2 "S=/tmp/x; test -v 'a[S=5]'; rm -rf \$S"
+expect 2 'S=/tmp/x; ./run.sh; rm -rf $S/a'
+# 2.39.0: триггер удаления в сегменте внешней программы — учёт выключен только на этот сегмент
+expect 0 'S=/tmp/x; docker rm -f c >/dev/null; rm -rf $S/y'
+expect 0 "S=/tmp/x; ssh h 'rm -f a'; rm -rf \$S/y"
+expect 0 'cd /tmp/x && docker rm -f c && rm -rf sub'
+expect 0 'cd /p && S=/tmp/x && docker rm -f c && rm -rf $S/y'
+expect 0 'cd /tmp/x && docker rm c && find . -delete'
+expect 2 "S=/tmp/x; ssh h 'cd /; rm -rf \$S/y'"
+expect 2 "S=/tmp/x; ssh h 'S=/; ls; rm -rf \$S/y'; rm -rf \$S/z"
+expect 2 'S=/tmp/x; docker exec c rm -rf $S/y'
+expect 2 'cd /tmp/x && docker exec c rm -rf sub'
+expect 2 'S=/tmp/x; docker rm -f c; S=/home/u; rm -rf $S'
+expect 2 "S=/tmp/x; ssh h 'rm a' & rm -rf \$S/y"
+expect 2 $'S=/tmp/x; ssh h \'\nS=/\nrm -rf $S/y\n\''
+expect 2 $'S=/tmp/x; ssh h \'rm a\' "\nrm -rf $S/y"'
+expect 2 'cd /tmp/x && docker rm c; rm -rf rel'
+expect 2 "S=/tmp/x; ssh h 'sudo rm -rf \$S/y'"
+expect 2 "S=/tmp/x; timeout 5 bash -c 'cd / && rm -rf \"\$S\"/y'"
+expect 2 "cd /tmp/x && ssh h 'cd /p; rm -rf rel'"
+# 2.39.0: ИМЯ=$(dirname <литерал под /tmp не короче двух компонентов>) — как mktemp: только голая переменная
+expect 0 'D=/tmp/a/b; P=$(dirname "$D"); chmod 700 "$P"; rm -rf "$P"'
+expect 0 "P=\$(dirname '/tmp/a/b'); chmod 700 \"\$P\" && rm -rf \"\$P\""
+expect 0 'cd /p && P=$(dirname /tmp/a/b) && rm -rf $P'
+expect 2 'P=$(dirname /tmp/x); rm -rf $P/home'
+expect 2 'D=/tmp/a/b; P=$(dirname "$D"); rm -rf $P/x'
+expect 2 'D=/tmp/a/b; D=/tmp; P=$(dirname $D); rm -rf $P'
+expect 2 "P=\$(dirname '/tmp/a/../..'); rm -rf \$P"
+expect 2 'P=$(dirname /home/u/x); rm -rf $P'
+expect 2 'D=/tmp/a/b; P=$(dirname $(dirname $D)); rm -rf $P'
+expect 2 "D=/tmp/a/b; P=\$(dirname '\$D'); rm -rf \"\$P\""
+expect 2 'D=/tmp/a/; P=$(dirname $D); rm -rf $P'
+expect 2 'D=/tmp; P=$(dirname $D); rm -rf $P'
+expect 2 'P=$(dirname /tmp/a/b /home/u/x); rm -rf $P'
+expect 2 'D=/tmp/a/b; ls && D=/tmp && P=$(dirname $D) && rm -rf $P'
+expect 2 'D=/tmp/a//; P=$(dirname $D); rm -rf $P'
+expect 2 'D=/tmp/a/b; D+=/../..; P=$(dirname $D); rm -rf $P'
+expect 2 'D=/tmp/a/b; ls | P=$(dirname $D); rm -rf $P/x'
+expect 2 'P=/home/u; ls && P=$(dirname /tmp/a/b); rm -rf $P'
+expect 2 'D=/tmp/a/b; IFS=$(dirname $D); rm -rf $D'
+expect 2 'D=/tmp/*/b; P=$(dirname $D); rm -rf $P'
+expect 2 'P=$(dirname /tmp/./a); rm -rf $P'
+expect 2 'D=/tmp/./a; P=$(dirname $D); rm -rf $P'
+expect 2 'D=/tmp/a/b; P=$(dirname $D) | cat; rm -rf $P'
+expect 2 'cd /p && P=$(dirname /tmp/a/b); rm -rf $P'
+expect 2 'cd /p && UID=$(dirname /tmp/a/b) && rm -rf $UID'
+expect 2 'P=$(dirname /tmp/x); rm -rf $P'
+expect 2 'D=/tmp/x; P=$(dirname $D); rm -rf $P'
+expect 2 'P=$(dirname /tmp/a/b); rm -rf $P/x'                    # сбой dirname — пустая: только голая переменная
+expect 2 'ls && D=/tmp/a/b; P=$(dirname $D); rm -rf $P'          # D могла остаться пустой: dirname "" — «.»
+expect 2 'D=$(mktemp -d) | cat; rm -rf $D'
+# 2.39.0: printf — только с буквальным форматом: -v, %n и формат из переменной присваивают или неизвестны
+expect 0 "S=/tmp/x; printf 'a %s\\n' b > f; rm -rf \$S/y"
+expect 0 'S=/tmp/x; printf "%s" x; rm -rf $S/y'
+expect 0 'S=/tmp/x; printf x; rm -rf $S/y'
+expect 2 'S=/tmp/x; printf -v S /home/u; rm -rf $S'
+expect 2 "S=/tmp/x; printf '%s%n' /home/u S; rm -rf \$S/y"
+expect 2 "S=/tmp/x; printf '-v' S /home/u; rm -rf \$S"
+expect 2 'S=/tmp/x; printf "-v" S /home/u; rm -rf $S'
+expect 2 "S=/tmp/x; printf -- '%n' S; rm -rf \$S/y"
+expect 2 'S=/tmp/x; printf $F S /home/u; rm -rf $S/y'
+expect 2 'S=/tmp/x; printf "$F" S /home/u; rm -rf $S/y'
+expect 2 "S=/tmp/x; printf ''-v S /home/u; rm -rf \$S"
+expect 2 'S=/tmp/x; printf a$F S; rm -rf $S/y'
+expect 2 "S=/tmp/x; printf '%5n' S; rm -rf \$S/y"
+expect 2 "S=/tmp/x; printf '%%%ln' S; rm -rf \$S/y"
+expect 2 "S=/tmp/x; printf 'a''%n' S; rm -rf \$S/y"
+expect 2 'S=/tmp/x; printf \-v S /home/u; rm -rf $S'
+expect 2 'S=/tmp/x; A=1 printf -v S /home/u; rm -rf $S'
+expect 2 "S=/tmp/x; printf 'a;%n' S; rm -rf \$S/y"
+expect 2 "printf 'rm -rf %s' \$S | bash; rm -rf \$S/y"
+expect 2 "S=/tmp/x; printf '%*n' 3 S; rm -rf \$S/y"
+expect 2 'S=/tmp/x; printf "%n" S; rm -rf $S/y'
+expect 2 'S=/tmp/x; printf %n S; rm -rf $S/y'
+expect 2 "S=/tmp/x; printf 'sudo rm -rf \$S/y' | bash"
+# here-doc до удаления — сброс и с ограничителем в кавычках (решения владельца 12.11 и 23.12.2026)
+expect 2 $'S=/tmp/x\ncat > f <<\'E\'\nt\nE\nrm -rf $S/y'
 # 2.29.0: склейка кусков, разрезанных нарезкой внутри кавычек, — только для учёта состояния
 expect 0 "S=/tmp/x; sed 's|a|b|' f; rm -rf \$S/a"
 expect 0 "S=/tmp/x; grep -n 'a\\|b' f; rm -rf \$S/a"
