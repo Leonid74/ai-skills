@@ -3,8 +3,9 @@
 # режим session-start (события startup и clear) и добавка к режиму compact,
 # проверка формата файлов состояния (список «СТАРТ» и счётчик вопросов),
 # стопки в верхнем блоке HANDOFF (раздел 15з), файлов вопросов (раздел 15к) и
-# длины строки «СТАРТ» в MEMORY.md (раздел 15л, векторы старта — ещё под gawk,
-# mawk и busybox awk) на старте, после правки инструментом (post-edit) и после
+# длины строки «СТАРТ» в MEMORY.md (раздел 15л), меток из будущего и Write поверх
+# HANDOFF (раздел 15м), перехода блока HANDOFF через порог размера (раздел 15н;
+# векторы старта 15л и прироста 15н — ещё под gawk, mawk и busybox awk) на старте, после правки инструментом (post-edit) и после
 # Bash-вызова (post-bash).
 # Каждый вектор строит временные проект и каталог конфигурации Claude Code,
 # кладёт список «СТАРТ» (autopilot-start.md) в память проекта и проверяет
@@ -881,7 +882,8 @@ check 'post-bash, свежий список с кириллической тем
 check 'post-bash, свежий список с кириллической темой: код 0' rc0
 
 # --- 15з. верхний блок HANDOFF: стопка записей — метки времени в начале пункта
-# (≥ 2) и размер блока (> 12288 байт; только на старте и после компакции) ---
+# (≥ 2) и размер блока (> 12288 байт; на старте и после компакции; после правки Edit —
+# только переход через порог, раздел 15н) ---
 # Фикстуры синтетические: шаблон шага 4 скилла autopilot и снимки в формах,
 # найденных в настоящих HANDOFF (жирная дата, ISO без жирного, время без даты).
 _hwarn='HANDOFF `.dev/HANDOFF-x.md`: верхний блок «ТЕКУЩЕЕ СОСТОЯНИЕ» растёт стопкой записей — '
@@ -1037,7 +1039,7 @@ check 'HANDOFF, локаль C: 12289 байт' has "${_hwarn}блок — 12289
 _hook_use="${_hook}"
 rm -f "${_cfg}/projects/$(slug "${p}")/memory/autopilot-start.md"
 
-# post-edit: правка HANDOFF рабочего каталога — код 2 по меткам; размер не судится
+# post-edit: правка HANDOFF рабочего каталога — код 2 по меткам; переход размера через порог — раздел 15н
 put_handoff "${_hf}" "$(snap 2)"$'\n'"$(snap 1)"$'\n'"${_tpl}"
 for _tool in Edit Write MultiEdit; do
   run_hook "${p}" post-edit "$(ev "${_hf}" "${_tool}")"
@@ -1052,7 +1054,7 @@ check 'HANDOFF, post-edit, шаблон: пусто' empty
 check 'HANDOFF, post-edit, шаблон: код 0' rc0
 put_handoff "${_hf}" "${_cy}a"
 run_hook "${p}" post-edit "$(ev "${_hf}")"
-check 'HANDOFF, post-edit, большой блок без меток: код 0 (размер не судится)' rc0
+check 'HANDOFF, post-edit, большой блок без меток, прирост 0: код 0 (перехода через порог нет)' rc0
 _ha="${p}/.dev/archive/HANDOFF-x-archive.md"
 run_hook "${p}" post-edit "$(ev "${_ha}")"
 check 'HANDOFF, post-edit, архив: код 0' rc0
@@ -2368,21 +2370,26 @@ rm -f "${_slm%/*}/question-counter.md"
 run_hook "${p}" session-start
 check '15л: контроль заглушки awk — старт её вызывает' test -e "${_root}/awk-called"
 _extra_env=()
-# векторы старта — под каждым найденным awk (gawk, mawk, busybox awk)
-_sl_awks=''
-for _a in gawk mawk 'busybox awk'; do
-  command -v "${_a%% *}" >/dev/null 2>&1 || continue
-  [[ "${_a}" == busybox* ]] && ! busybox awk 'BEGIN{}' </dev/null >/dev/null 2>&1 && continue
-  _ad="${_root}/slawk-${_a// /-}"
-  mkdir -p "${_ad}"
-  printf '#!/bin/sh\nexec %s "$@"\n' "${_a}" >"${_ad}/awk"
-  chmod +x "${_ad}/awk"
-  _extra_env=("PATH=${_ad}:${PATH}")
-  sl_start_vectors "${_a}"
-  _extra_env=()
-  _sl_awks+="${_sl_awks:+, }${_a}"
-done
-printf '15л: векторы старта прогнаны под awk: системный%s\n' "${_sl_awks:+, ${_sl_awks}}"
+# each_awk <функция>: функция с именем awk — под каждым найденным awk (gawk, mawk,
+# busybox awk): подмена awk в PATH создаётся здесь же; прогнанные — в _awks.
+each_awk() {
+  local _a _ad
+  _awks=''
+  for _a in gawk mawk 'busybox awk'; do
+    command -v "${_a%% *}" >/dev/null 2>&1 || continue
+    [[ "${_a}" == busybox* ]] && ! busybox awk 'BEGIN{}' </dev/null >/dev/null 2>&1 && continue
+    _ad="${_root}/awk-${_a// /-}"
+    mkdir -p "${_ad}"
+    printf '#!/bin/sh\nexec %s "$@"\n' "${_a}" >"${_ad}/awk"
+    chmod +x "${_ad}/awk"
+    _extra_env=("PATH=${_ad}:${PATH}")
+    "$1" "${_a}"
+    _extra_env=()
+    _awks+="${_awks:+, }${_a}"
+  done
+}
+each_awk sl_start_vectors
+printf '15л: векторы старта прогнаны под awk: системный%s\n' "${_awks:+, ${_awks}}"
 
 # --- 15м. (2.37.0) метка времени из будущего после правки и после Bash-вызова;
 # Write поверх существующего HANDOFF; короткая дата «ДД.ММ» как метка стопки ---
@@ -2402,11 +2409,14 @@ evw() {
   printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"%s","content":"%s"},"tool_response":{"type":"%s","filePath":"%s","content":"%s","structuredPatch":[],"originalFile":%s,"userModified":false},"tool_use_id":"toolu_01","duration_ms":20}' \
     "${_sid}" "${p}" "$1" "${3-x}" "$2" "$1" "${3-x}" "${_o}"
 }
-# eve <путь> [new_string строкой JSON]: событие Edit в форме 2.1.346 (поля type нет).
-eve() {
-  printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"%s","old_string":"a","new_string":"%s","replace_all":false},"tool_response":{"filePath":"%s","oldString":"a","newString":"%s","originalFile":"a","structuredPatch":[],"userModified":false,"replaceAll":false},"tool_use_id":"toolu_01","duration_ms":20}' \
-    "${_sid}" "${p}" "$1" "${2-b}" "$1" "${2-b}"
+# evr <old JSON> <new JSON> [replace_all] [инструмент] [путь]: событие правки ${_hf} (или пути) в форме Claude Code
+# 2.1.346…2.1.354.
+evr() {
+  printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUse","tool_name":"%s","tool_input":{"file_path":"%s","old_string":"%s","new_string":"%s","replace_all":%s},"tool_response":{"filePath":"%s","oldString":"%s","newString":"%s","originalFile":"a","structuredPatch":[],"userModified":false,"replaceAll":%s},"tool_use_id":"toolu_01","duration_ms":20}' \
+    "${_sid}" "${p}" "${4-Edit}" "${5-${_hf}}" "$1" "$2" "${3-false}" "${5-${_hf}}" "$1" "$2" "${3-false}"
 }
+# eve <путь> [new_string строкой JSON]: событие Edit без счёта прироста.
+eve() { evr a "${2-b}" false Edit "$1"; }
 p="$(new_project fut)"
 _hf="${p}/.dev/HANDOFF-f.md"
 _fmd="${_cfg}/projects/$(slug "${p}")/memory"
@@ -2761,6 +2771,138 @@ for _form in '- 00.01 a|- 01.01 b' '- 32.12 a|- 31.12 b' '- 10.12.26 a|- 11.12 b
   check "короткая дата, один класс «${_form%%|*}»: без предупреждения о HANDOFF" hasnt 'HANDOFF `'
 done
 rm -rf "${p}/.dev"
+
+# --- 15н. (2.40.0) размер верхнего блока HANDOFF после правки Edit: сигнал, только когда блок перешёл порог 12288 байт
+# снизу вверх (до правки — не больше, после — больше); размер «до» — размер «после» минус прирост правки ---
+# rep <текст> <n>: текст n раз подряд.
+rep() {
+  local _s
+  printf -v _s '%*s' "$2" ''
+  printf '%s' "${_s// /"$1"}"
+}
+# put_block <байт> [хвост файла]: HANDOFF, верхний блок которого — ровно столько байт (пустая строка и перевод строки в
+# конце — два из них).
+put_block() { put_handoff "${_hf}" "$(rep a "$(($1 - 2))")" "${2-}"; }
+_hsz_rule='Ход работы и решения — в PLAN, в блоке — короткие пункты с постоянными метками, каждая один раз (шаг 4 скилла `autopilot`).'
+_hsz_tail='HANDOFF своей задачи: прежний блок — дословно в `.dev/archive/HANDOFF-<тема>-archive.md`, затем сократи блок заметно ниже порога: подрезка на сотню байт вернёт сигнал следующей правкой. Сокращаешь по шагам — продолжай. HANDOFF чужой задачи не трогай, назови пользователю.'
+_hsz_head='HANDOFF `.dev/HANDOFF-s.md` после него: верхний блок «ТЕКУЩЕЕ СОСТОЯНИЕ» перерос порог — '
+p="$(new_project hsize)"
+_hf="${p}/.dev/HANDOFF-s.md"
+# hsize_vectors <имя awk>: векторы, зависящие от разбора прироста, — под каждым awk.
+hsize_vectors() {
+  local _n="15н (awk: $1)" _e
+  # прирост 599 байт кириллицей (299 символов): счёт символов вместо байт перехода не увидит
+  put_block 12800
+  run_hook "${p}" post-edit "$(evr a "$(rep й 300)")"
+  check "${_n}: переход 12201 → 12800 — точный текст" \
+    err_exact "${_post_head}${_hsz_head}стало 12800 байт, было 12201 (порог 12288). ${_hsz_rule} ${_hsz_tail}"
+  check "${_n}: переход — код 2" rc2
+  check "${_n}: переход — stdout пуст" so_empty
+  # shellcheck disable=SC1003  # «\» — данные JSON, а не кавычка
+  # экранированные пары — один байт: 100 × (перевод строки, кавычка, «\») + 50 управляющих символов = 350 байт
+  _e="$(rep '\n\"\\' 100)$(rep '\u0001' 25)$(rep '\u001b' 25)"
+  put_block 12500
+  run_hook "${p}" post-edit "$(evr a "${_e}")"
+  check "${_n}: экранирование в new_string — было 12151" err_has 'стало 12500 байт, было 12151 (порог'
+  put_block 12700
+  run_hook "${p}" post-edit "$(evr a "${_e}")"
+  check "${_n}: экранирование, до правки 12351 — код 0" rc0
+  # экранированный «\» и за ним текст u0041 — 6 байт, а не один символ
+  put_block 12600
+  run_hook "${p}" post-edit "$(evr "$(rep '\\u0041' 100)" "$(rep b 1000)")"
+  check "${_n}: экранированный «\\» перед u0041 — было 12200" err_has 'стало 12600 байт, было 12200 (порог'
+  # имена полей внутри текста правки (кавычки экранированы) — не поля; порядок полей любой
+  put_block 12800
+  run_hook "${p}" post-edit "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"${_hf}\",\"new_string\":\"\\\"old_string\\\":\\\"zz\\\"$(rep b 583)\",\"old_string\":\"a\",\"replace_all\":false},\"duration_ms\":3}"
+  check "${_n}: new_string раньше old_string, имя поля в тексте — было 12201" err_has 'стало 12800 байт, было 12201 (порог'
+  # текст правки не закрылся в первых 64 КБ события — прирост неизвестен
+  run_hook "${p}" post-edit "$(evr a "$(rep й 35000)")"
+  check "${_n}: событие обрезано — код 0" rc0
+  run_hook "${p}" post-edit "{\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"${_hf}\",\"new_string\":\"$(rep b 601)\",\"old_string\":\"$(rep a 70000)\"}}"
+  check "${_n}: обрезан old_string после new_string — код 0" rc0
+}
+hsize_vectors системный
+_new="$(rep b 601)"
+# hsize_cases <имя awk>: границы порога, что не судится и сочетания — тоже под каждым awk.
+hsize_cases() {
+  local _n="15н (awk: $1)" _body _sz
+  # границы порога: до ровно 12288 — переход; после ровно 12288 — нет
+  put_block 12888
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: до правки ровно 12288 — код 2" rc2
+  check "${_n}: до правки ровно 12288 — числа" err_has 'стало 12888 байт, было 12288 (порог 12288)'
+  put_block 12288
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: после правки ровно 12288 — код 0" rc0
+  # блок уже был выше порога: рост, уменьшение — молчание; переход вниз — тоже
+  put_block 12889
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: рост выше порога (было 12289) — код 0" rc0
+  put_block 13000
+  run_hook "${p}" post-edit "$(evr "${_new}" a)"
+  check "${_n}: уменьшение выше порога — код 0" rc0
+  put_block 12000
+  run_hook "${p}" post-edit "$(evr "${_new}" a)"
+  check "${_n}: переход вниз — код 0" rc0
+  # не судится: replace_all (число замен неизвестно), MultiEdit, создание через Write, Bash
+  put_block 12800
+  run_hook "${p}" post-edit "$(evr a "${_new}" true)"
+  check "${_n}: replace_all — код 0" rc0
+  run_hook "${p}" post-edit "$(evr a "${_new}" false MultiEdit)"
+  check "${_n}: MultiEdit — код 0" rc0
+  run_hook "${p}" post-edit "$(evw "${_hf}" create)"
+  check "${_n}: создание через Write — код 0" rc0
+  run_hook "${p}" post-bash "$(evb 10)"
+  check "${_n}: Bash-вызов в окне — код 0" rc0
+  # Write поверх файла — только свой сигнал 2.37.0
+  run_hook "${p}" post-edit "$(evw "${_hf}" update)"
+  check "${_n}: Write поверх файла — сигнал о замене" err_has 'файл заменён целиком инструментом Write'
+  check "${_n}: Write поверх файла — без сигнала о размере" hasnt 'перерос порог'
+  # без заголовка блока — иной формат, не судится
+  printf '# HANDOFF: s\n\n%s\n' "$(rep a 12800)" >"${_hf}"
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: файл без заголовка блока — код 0" rc0
+  # создание правкой Edit (пустой old_string): вычисленное «до» меньше нуля — сигнал без «было»
+  put_block 13000
+  run_hook "${p}" post-edit "$(evr '' "$(rep b 13040)")"
+  check "${_n}: «до» меньше нуля — код 2" rc2
+  check "${_n}: «до» меньше нуля — без «было»" err_has 'стало 13000 байт (порог 12288)'
+  # стопка меток и размер — две причины одного сигнала
+  _body="$(snap 2)"$'\n'"$(snap 1)"$'\n'"$(rep a 12200)"
+  put_handoff "${_hf}" "${_body}"
+  _sz="$(($(bytes "${_body}") + 2))"
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: метки и размер — код 2" rc2
+  check "${_n}: метки и размер — две причины, каждая своей строкой" err_exact \
+    "${_post_head}${_hpost/HANDOFF-x.md/HANDOFF-s.md}${_hst2}. ${_hrule} ${_hpost_tail}"$'\n'"${_post_head}${_hsz_head}стало ${_sz} байт, было $((_sz - 600)) (порог 12288). ${_hsz_rule} ${_hsz_tail}"
+  # под git — не судится (последним: дальше _hf функции — файл репозитория)
+  local _hf="${_gr}/.dev/HANDOFF-x.md"
+  put_block 12800
+  run_hook "${_gr}" post-edit "$(evr a "${_new}")"
+  check "${_n}: файл под git — код 0" rc0
+}
+hsize_cases системный
+each_awk hsize_vectors
+each_awk hsize_cases
+printf '15н: векторы прироста прогнаны под awk: системный%s\n' "${_awks:+, ${_awks}}"
+# awk — только когда блок больше порога (заглушка раздела 15л оставляет метку)
+_extra_env=("PATH=${_root}/slstub:${PATH}")
+put_block 12288
+rm -f "${_root}/awk-called"
+run_hook "${p}" post-edit "$(evr a "${_new}")"
+check '15н: блок не больше порога — awk не запускался' test ! -e "${_root}/awk-called"
+put_block 12888
+run_hook "${p}" post-edit "$(evr a "${_new}")"
+check '15н: контроль заглушки awk — блок больше порога её вызывает' test -e "${_root}/awk-called"
+_extra_env=()
+# блок не поместился в первые 64 КБ файла (до него ~50 КБ): размер обрезан — не судится (рост 16 384 → 20 480)
+printf '# HANDOFF: s\n\n## Раньше\n\n%s\n\n## ТЕКУЩЕЕ СОСТОЯНИЕ\n\n%s\n' "$(rep a 50000)" "$(rep a 20478)" >"${_hf}"
+run_hook "${p}" post-edit "$(evr a "$(rep b 4097)")"
+check '15н: блок за окном 64 КБ файла, рост выше порога — код 0' rc0
+# граница: правка вне блока у блока чуть выше порога — ложный переход (README)
+put_block 12800 $'## Ниже\n\nтекст\n'
+run_hook "${p}" post-edit "$(evr a "${_new}")"
+check '15н: граница — правка вне блока чуть выше порога даёт сигнал' rc2
 
 # --- 16. файл списка — симлинк: не читается ---
 p="$(new_project link)"
