@@ -46,9 +46,13 @@ ai-skills/
                                             время вызова и не по формату, а также при правке
                                             прежнего счётчика, когда файлы вопросов уже есть, при метке
                                             времени из будущего (больше 120 с; «Время» HANDOFF, строка задачи
-                                            списка, файл вопроса — из их разборов; `MEMORY.md` — нет) и при
+                                            списка, файл вопроса — из их разборов; `MEMORY.md` — нет), при
                                             замене существующего HANDOFF инструментом Write (форма события
-                                            Claude Code 2.1.346; Bash-команды не разбираются — судится результат)
+                                            Claude Code 2.1.346; Bash-команды не разбираются — судится результат) и
+                                            при правке Edit, которой верхний блок HANDOFF перешёл 12 288 байт снизу
+                                            вверх (2.40.0; размер «до» — «после» минус прирост правки из события, awk
+                                            только под `LC_ALL=C`: gawk под UTF-8 считает символы; блок уже выше
+                                            порога — молчание, иначе перенос по шагам давал бы сигнал на каждом)
 ```
 
 Плагин `andrej-karpathy-skills` подключён как внешний GitHub source
@@ -74,7 +78,7 @@ claude plugin validate ./plugins/dev-toolkit              # plugin.json + ком
 shellcheck -S style -o all plugins/dev-toolkit/hooks/guard-bash.sh plugins/dev-toolkit/hooks/post-compact-reminder.sh
 bash plugins/dev-toolkit/hooks/tests/test-guard-bash.sh
 bash plugins/dev-toolkit/hooks/tests/test-post-compact-reminder.sh
-bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF, файлы вопросов и строка «СТАРТ» в MEMORY.md (раздел 15л — и под gawk/mawk/busybox awk), метка времени из будущего и Write поверх HANDOFF (раздел 15м; поддельные часы — BASH_ENV); мутации — POST_COMPACT_HOOK=<копия>
+bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF, файлы вопросов и строка «СТАРТ» в MEMORY.md (раздел 15л — и под gawk/mawk/busybox awk), метка времени из будущего и Write поверх HANDOFF (раздел 15м; поддельные часы — BASH_ENV), переход блока HANDOFF через порог размера (раздел 15н — и под gawk/mawk/busybox awk); мутации — POST_COMPACT_HOOK=<копия>
 ```
 
 Для workflow-скрипта (`plugins/dev-toolkit/workflows/review-code.js`) — стенд-заглушка; `node --check`
