@@ -205,6 +205,18 @@ assert.ok(
   ).includes(`«${DOWN}»`),
   "строка понижения в SKILL.md совпадает со стендом",
 );
+// Строка-заглушка отличий от плана: cppr пишет её в описание PR, todo-ship (шаги 4.3, 5.1, 6) ищет её перед мёржем.
+const PLAN_STUB = "«Отличия от плана: сверка после коммита»";
+for (const [path, min] of [
+  ["../../commands/cppr.md", 2],
+  ["../../skills/todo-ship/SKILL.md", 3],
+]) {
+  const text = readFileSync(new URL(path, import.meta.url), "utf8");
+  assert.ok(
+    text.replace(/\s+/g, " ").split(PLAN_STUB).length - 1 >= min,
+    `строка «сверка после коммита» в ${path} — не меньше ${min} раз`,
+  );
+}
 
 /**
  * Вердикты по всем кандидатам промпта.
