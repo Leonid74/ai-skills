@@ -1254,6 +1254,7 @@ expect 2 "S=/home/u; find \$S -exec sh -c 'rm -f \"\$1\"' _ {} +"
 expect 2 'S=/tmp/x/h; export IFS=$(mktemp -d); rm -rf $S'
 expect 2 'S=/tmp/x; printf 0</dev/null -v S /home/u; rm -rf $S'
 expect 2 'export S=/tmp/x | cat; rm -rf $S/y'
+expect 2 'A=/tmp/a; export A=/home/u B=$A; rm -rf $B'           # худший из прежнего и нового класса A
 # here-doc до удаления — сброс и с ограничителем в кавычках (решения владельца 12.11 и 23.12.2026)
 expect 2 $'S=/tmp/x\ncat > f <<\'E\'\nt\nE\nrm -rf $S/y'
 # 2.29.0: склейка кусков, разрезанных нарезкой внутри кавычек, — только для учёта состояния
