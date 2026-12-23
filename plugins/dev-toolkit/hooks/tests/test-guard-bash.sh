@@ -1186,6 +1186,50 @@ expect 2 "S=/tmp/x; printf '%*n' 3 S; rm -rf \$S/y"
 expect 2 'S=/tmp/x; printf "%n" S; rm -rf $S/y'
 expect 2 'S=/tmp/x; printf %n S; rm -rf $S/y'
 expect 2 "S=/tmp/x; printf 'sudo rm -rf \$S/y' | bash"
+# ревью 2.39.0, проход 1: учёт cd на сегменте другого процесса, export, find -exec sh -c, формат
+# printf, аргумент dirname, IFS, цепочка && вместе с dirname, границы регексов
+expect 0 'T=/home/u; export T=/tmp/a; rm -rf /tmp/z'
+expect 0 'export S=/tmp/a T=/tmp/b; rm -rf $S/x $T/y'
+expect 0 'S=/tmp/a T=$S/b; rm -rf $T'
+expect 0 'cd /p && S=/tmp/a T=$S/b && rm -rf $T'
+expect 0 "S=/tmp/x; printf '%d%%\\n' 5; rm -rf \$S/y"
+expect 0 'S=/tmp/x; printf "== %s ==\n" a; rm -rf $S/y'
+expect 0 'cd /p && D=/tmp/a/b && P=$(dirname "$D") && rm -rf "$P"'
+expect 0 'D=/tmp/a/b; P=$(dirname "${D}"); rm -rf $P'
+expect 0 'D=/tmp/a/b; export P=$(dirname "$D"); rm -rf $P'
+expect 0 '_=1; cd /p && S=/tmp/x && rm -rf $S/y'
+expect 0 "S=/tmp/x; find \$S -exec sh -c 'echo \$1' _ {} +; rm -rf \$S/y"
+expect 0 'S=/tmp/x; find $S -type f -exec rm -f {} +'
+expect 0 'cd /p && S=/tmp/x && find $S -name flash -delete'
+expect 2 "cd /tmp/x && ssh h 'sleep 1 & rm -rf sub'"
+expect 2 "cd /tmp/x && docker exec c sh -c 'a & find . -delete -print'"
+expect 2 'S=/tmp/x; docker exec c find $S -delete'
+expect 2 'cd /p && export HOME=/tmp/h C=$HOME/.cache && rm -rf $C'
+expect 2 'T=/home/u; export T=/tmp/a S=$T; rm -rf $S'
+expect 2 'S=/tmp/x; printf 2>/dev/null -v S /home/u; rm -rf $S'
+expect 2 "S=/tmp/x; printf 2>&1 '%s%n' /home/u S; rm -rf \$S/y"
+expect 2 $'S=/tmp/x; printf "\\\n-v" S /home/u; rm -rf $S'
+expect 2 "S=/tmp/x; printf '%5%%n' S; rm -rf \$S/y"
+expect 2 "S=/tmp/x; printf '%%%n' S; rm -rf \$S/y"
+expect 2 'S=/tmp/x; printf "\$F" S; rm -rf $S/y'
+expect 2 'S=/tmp/x; printf "a\n%n" S; rm -rf $S/y'
+expect 2 'S=/tmp/x; P=$(dirname /tmp/a/b)&S=$(pwd); rm -rf $S'
+expect 2 'S=/tmp/x; P=$(dirname a)$((S=5)); rm -rf $S'
+expect 2 'P=$(dirname "$0"); rm -rf $P'
+expect 2 'S=/tmp/x; P=$(dirname "$0"); rm -rf $S/y'               # иной аргумент — сброс, как у любой $( )
+expect 2 'cd /p && S=/tmp/x && IFS=$(mktemp -d) && rm -rf $S'
+expect 2 'IFS=$(mktemp -d); S=/tmp/x/h; rm -rf $S'
+expect 2 'cd /p && D=/tmp/a/b; P=$(dirname $D); rm -rf $P'
+expect 2 'D=/tmp/a/b; cd /p && D=/tmp/a && P=$(dirname $D) && rm -rf $P'
+expect 2 $'P=$(dirname /tmp/a/b)"\nS=/tmp/x\nE=$(dirname /tmp/a/b)"\nrm -rf $S/build'
+expect 2 'P=$(dirname /tmp/a/b)$X; rm -rf $P'
+expect 2 'P=$(dirname /tmp/a/b)/x$X; rm -rf $P'
+expect 2 'P=$(dirname /tmp/a/b$X); rm -rf $P'
+expect 2 'P=$(dirname /home/tmp/a/b); rm -rf $P'
+expect 2 'cd /p && OPTIND=/tmp/x && rm -rf $OPTIND/y'
+expect 2 "cd /p && S=/tmp/x && find \$S -exec sh -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find \$S -exec bash -c 'rm -rf \$S/y' {} +"
+expect 2 'export T=/tmp/a S=$T; rm -rf $S'
 # here-doc до удаления — сброс и с ограничителем в кавычках (решения владельца 12.11 и 23.12.2026)
 expect 2 $'S=/tmp/x\ncat > f <<\'E\'\nt\nE\nrm -rf $S/y'
 # 2.29.0: склейка кусков, разрезанных нарезкой внутри кавычек, — только для учёта состояния

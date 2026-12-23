@@ -1007,8 +1007,7 @@ _segments="${_segtext//$'\x1f'/$'\n'}"
 #                  $(dirname …) пути глубже /tmp/x; x — иное.
 #   _rm_cwd      — текущий каталог под /tmp: cd на путь под /tmp, от cd до
 #                  текущего сегмента одни &&.
-#   _rm_cx       — встречен непростой сегмент; _rm_novar — переменные не в
-#                  счёт (сброс).
+#   _rm_cx       — встречен непростой сегмент: переменные и cwd не в счёт (сброс).
 # Простой сегмент ещё и по команде: первое слово (после присваиваний) — ровно
 # команда из положительного списка (_rm_spoil), иначе сброс. Управляющий байт
 # (кроме \t и \n) в команде — сброс с начала: bash режет такую команду иначе,
@@ -1016,26 +1015,23 @@ _segments="${_segtext//$'\x1f'/$'\n'}"
 declare -A _rm_var=()
 _rm_cwd=false
 _rm_cx=false
-_rm_novar=false
 _rm_head=false
 #   _rm_ch[имя]  — класс имени, присвоенного после && (2.39.0): действует, пока
 #                  дальше одни && (команда исполнится, только если исполнилось
 #                  присваивание); важнее _rm_var, где имя тем же шагом — x.
 #   _rm_dp[имя]  — 1: значение — литерал под /tmp не короче двух компонентов
 #                  (аргумент dirname).
-#   _rm_loc      — учёт выключен только на текущий сегмент (_rm_ext).
-#   _rm_spc      — выход _rm_set: имя — спецпеременная bash.
+#   _rm_loc      — учёт (и переменные, и cwd) выключен только на текущий сегмент
+#                  (_rm_ext).
 declare -A _rm_ch=()
 declare -A _rm_dp=()
 _rm_loc=false
-_rm_spc=false
 # Бюджет: в команде длиннее 8 КБ вывода нет, только литерал — разбор белым
 # списком растёт с длиной сегментов, а при таймауте хук команду не блокирует.
 # Самая длинная команда истории с удалением в /tmp — 4,6 КБ.
 _bytes "${_code}"
 if ((_nb > 8192)); then
   _rm_cx=true
-  _rm_novar=true
 fi
 
 # $ внутри '…' (после ' нет закрывающей ' до $): '$S'/x — не подстановка.
@@ -1061,23 +1057,32 @@ _rm_unq() {
   fi
 }
 
-# _rm_set <имя> <класс> — худший из прежнего и нового (t < u < x). Переменные,
-# которые bash переприсваивает сам ($_ после каждой команды, PWD после cd, REPLY
-# после read …) или не даёт присвоить (UID, EUID, PPID, SHELLOPTS — readonly:
-# присваивание падает, значение прежнее), — всегда x.
-_rm_set() {
-  unset "_rm_ch[$1]" "_rm_dp[$1]"
-  _rm_spc=false
+# _rm_isspc <имя> — код 0 у переменных, которые bash переприсваивает сам ($_ после
+# каждой команды, PWD после cd, REPLY после read …) или не даёт присвоить (UID, EUID,
+# PPID, SHELLOPTS — readonly: присваивание падает, значение прежнее).
+_rm_isspc() {
   case "$1" in
     _ | PWD | OLDPWD | REPLY | MAPFILE | OPTARG | OPTIND | RANDOM | SRANDOM | SECONDS | LINENO | HISTCMD | \
       EPOCHSECONDS | EPOCHREALTIME | BASHPID | DIRSTACK | PIPESTATUS | COPROC | GROUPS | FUNCNAME | BASH* | \
-      UID | EUID | PPID | SHELLOPTS)
-      _rm_var[$1]=x
-      _rm_spc=true
-      return 0
-      ;;
-    *) ;;
+      UID | EUID | PPID | SHELLOPTS) return 0 ;;
+    *) return 1 ;;
   esac
+}
+
+# _rm_cls <имя> — _cl: действующий класс имени: цепочка && важнее _rm_var.
+_rm_cls() {
+  _cl="${_rm_ch[$1]-${_rm_var[$1]-x}}"
+}
+
+# _rm_set <имя> <класс> — худший из прежнего и нового (t < u < x);
+# спецпеременные (_rm_isspc) — всегда x.
+_rm_set() {
+  unset "_rm_ch[$1]" "_rm_dp[$1]"
+  # shellcheck disable=SC2310 # _rm_isspc — условие
+  if _rm_isspc "$1"; then
+    _rm_var[$1]=x
+    return 0
+  fi
   case "${_rm_var[$1]-t}:$2" in
     x:* | u:t) ;;
     *) _rm_var[$1]="$2" ;;
@@ -1093,7 +1098,8 @@ _rm_put() {
     return 0
   fi
   _rm_set "$1" x
-  if [[ "$2" != x ]] && ! ${_rm_spc}; then _rm_ch[$1]="$2"; fi
+  # shellcheck disable=SC2310 # _rm_isspc — условие
+  if [[ "$2" != x ]] && ! _rm_isspc "$1"; then _rm_ch[$1]="$2"; fi
 }
 
 # литерал под /tmp не короче двух компонентов (аргумент dirname)
@@ -1102,10 +1108,7 @@ _rm_deep='^/tmp/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$'
 # _rm_reset — сброс: до конца команды только литерал /tmp.
 _rm_reset() {
   _rm_cx=true
-  _rm_novar=true
   _rm_cwd=false
-  _rm_ch=()
-  _rm_dp=()
 }
 
 # _rm_tmp <слово> <op|path> — код 0, если путь под /tmp. op — операнд rm
@@ -1118,7 +1121,7 @@ _rm_reset() {
 # приклеенным редиректом (/tmp/..</dev/null, /tmp/..&>f). Слово с \ — вне /tmp: в "…" \
 # перед обычным символом остаётся, путь относительный.
 _rm_tmp() {
-  local t="$1" c n
+  local t="$1" c
   [[ "${t}" != *\\* ]] || return 1
   [[ "${t}" != *[\"\']* ]] || t="${t//[\"\']/}"
   c="/${t//[<>&]//}/"
@@ -1135,24 +1138,24 @@ _rm_tmp() {
     \$*)
       # $ в '…' не раскрывается: '$S'/x — относительный путь
       [[ ! "$1" =~ ${_rm_sq} ]] || return 1
-      ! ${_rm_novar} && ! ${_rm_loc} || return 1
+      ! ${_rm_cx} && ! ${_rm_loc} || return 1
       [[ "${t}" =~ ^\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(/[^\$\`\<\>]*)?$ ]] || return 1
-      n="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-      c="${_rm_ch[${n}]-${_rm_var[${n}]-x}}"
-      case "${c}" in
+      _rm_cls "${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+      case "${_cl}" in
         t) return 0 ;;
         u) [[ -z "${BASH_REMATCH[4]}" && "$2" == op ]] ;;
         *) return 1 ;;
       esac
       ;;
     "" | -* | /* | ~* | *'$'* | *'`'* | *'{'* | *'}'* | *'<'* | *'>'* | +) return 1 ;;
-    *) ${_rm_cwd} && ${_rm_head} ;;
+    # _rm_loc и здесь: фон внутри строки (ssh h 'a & rm -rf b') делает rm «первым словом»
+    *) ${_rm_cwd} && ${_rm_head} && ! ${_rm_loc} ;;
   esac
 }
 
 # _rm_vclass <значение> — _vc: класс значения присваивания (без mktemp).
 _rm_vclass() {
-  local t="$1" c n
+  local t="$1" c
   _vc=x
   [[ ! "${t}" =~ ${_rm_sq} ]] || return 0
   [[ "${t}" != *[\"\']* ]] || t="${t//[\"\']/}"
@@ -1163,9 +1166,8 @@ _rm_vclass() {
     /tmp | /tmp/*) [[ "${t}" == *'$'* || "${t}" == *'{'* ]] || _vc=t ;;
     \$*)
       [[ "${t}" =~ ^\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(/[^\$]*)?$ ]] || return 0
-      n="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
-      c="${_rm_ch[${n}]-${_rm_var[${n}]-x}}"
-      case "${c}" in
+      _rm_cls "${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+      case "${_cl}" in
         t) _vc=t ;;
         u) [[ -n "${BASH_REMATCH[4]}" ]] || _vc=u ;;
         *) ;;
@@ -1259,13 +1261,18 @@ _rm_spoil() {
         }
       done
       ;;
-    rm | find | mkdir | ls | echo | which | head | grep | cat | tail) ;;
+    rm | mkdir | ls | echo | which | head | grep | cat | tail) ;;
+    find)
+      # -exec sh -c '…' исполняет строку другим процессом, где $S пуста (2.39.0)
+      [[ ! "$1" =~ [[:space:]/]${_rm_shc} ]] || _rm_ext "$1"
+      ;;
     du | sed | awk | php | /usr/bin/php8.3 | cp | chmod | touch | git | npm | node | python3 | cut | shellcheck | \
       ssh | docker | id | whoami | timeout | sort | tr | wc | tar | bash | vendor/bin/phpunit | ./vendor/bin/phpunit)
       _rm_ext "$1"
       ;;
     printf)
-      if [[ "$1" =~ ${_rm_pf} ]] && n="${BASH_REMATCH[1]#[\"\']}" && [[ "${n}" != -* && ! "${n}" =~ ${_rm_pn} ]]; then
+      if [[ "$1" =~ ${_rm_pf} ]] && n="${BASH_REMATCH[1]#[\"\']}" &&
+        [[ ! "${n}" =~ ^[[:space:]]*- && ! "${n//%%/}" =~ ${_rm_pn} ]]; then
         _rm_ext "$1"
       else
         _rm_reset
@@ -1286,17 +1293,21 @@ _rm_ext() {
   # shellcheck disable=SC2310 # _rm_trig — условие
   ! _rm_trig "$1" || _rm_loc=true
 }
-# printf (2.39.0): формат — первое слово — буквальный: '…', "…" без $ ` \ или
-# голое слово. Первый знак — не - (опция -v имя присваивает), в формате нет %n (тоже
-# присваивает): _rm_pn. Иное — сброс.
-_rm_pf='^[[:space:]]*printf[[:space:]]+('"'"'[^'"'"']*'"'"'|"[^"$\`]*"|[A-Za-z0-9%_.:/=,+@][^[:space:]$"'"'"'\`]*)([[:space:]]|$)'
+# оболочка со строкой команд: sh -c, bash -lc …
+_rm_shc='(ba|da|z|k)?sh[[:space:]]+-[A-Za-z]*c'
+# printf (2.39.0): формат — первое слово — буквальный: '…', "…" без $ и ` (\ — только
+# перед буквой или цифрой: "…\n") или голое слово без < > & (2>/dev/null перед -v —
+# редирект, не формат). Он не начинается с - (опция -v имя присваивает; пробелы
+# впереди не в счёт: \⏎ перед -v нарезка сделала пробелом), и в нём нет %n (тоже
+# присваивает): _rm_pn, пары %% перед сверкой сняты. Иное — сброс.
+_rm_pf='^[[:space:]]*printf[[:space:]]+('"'"'[^'"'"']*'"'"'|"([^"$\`]|\\[A-Za-z0-9])*"|[A-Za-z0-9%_.:/=,+@][^[:space:]$"'"'"'\`<>&]*)([[:space:]]|$)'
 _rm_pn='%[^A-Za-z%]*[hlLjztq]*n'
 
 # _rm_track1 <сегмент> — обновить состояние по сегменту (до сброса). Сегмент —
 # кусок нарезки или склейка кусков (_rm_track); разделитель после него —
 # _segsep[_rm_qi].
 _rm_track1() {
-  local s="$1" n w a i c pp="${_segsep[_si]-}" qq="${_segsep[_rm_qi]-}" piped=false
+  local s="$1" n w a i c ec=() pp="${_segsep[_si]-}" qq="${_segsep[_rm_qi]-}" piped=false
   ! ${_rm_cx} || return 0
   pp="${pp:0:1}"
   qq="${qq:0:1}"
@@ -1310,9 +1321,15 @@ _rm_track1() {
     _rm_ch=()
   fi
   [[ "${pp}" != $'\x1c' && "${qq}" != $'\x1c' ]] || piped=true
+  # IFS (IFS=$(mktemp …), IFS=$(dirname …)) меняет разбиение $S на слова: ветки ниже
+  # возвращаются раньше того же запрета в _rm_cplx
+  if [[ "${s}" == *IFS* ]]; then
+    _rm_reset
+    return 0
+  fi
   # NAME=$(mktemp …) — целым сегментом, кавычки парные; аргументы — -d -q -t и
-  # шаблон без пути или под /tmp (-p, -u, --tmpdir — нет); после && или в
-  # конвейере — x; шаблон без пути и без -t — каталог в текущем, тоже x
+  # шаблон без пути или под /tmp (-p, -u, --tmpdir — нет); в конвейере — x, после
+  # && — по _rm_put; шаблон без пути и без -t — каталог в текущем, тоже x
   local mk='\$\(mktemp([[:space:]]+(-[dqt]+|--directory|--quiet|[A-Za-z0-9_.%-]*X{3,}[A-Za-z0-9_.%-]*|/tmp/[A-Za-z0-9_./%-]*X{3,}[A-Za-z0-9_.%-]*))*\)'
   if [[ "${s}" != *..* && "${s}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(${mk}|\"${mk}\")[[:space:]]*$ ]]; then
     n="${BASH_REMATCH[2]}"
@@ -1324,25 +1341,30 @@ _rm_track1() {
   fi
   # NAME=$(dirname <путь>) (2.39.0): путь — литерал под /tmp не короче двух
   # компонентов из букв, цифр, _ . - или переменная с таким значением (_rm_dp):
-  # результат глубже /tmp; сбой — пустая, поэтому u. IFS=… и .. — мимо
-  if [[ "${s}" != *..* && "${s}" != */./* && "${s}" != *IFS* &&
-    "${s}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=(\"?)\$\(dirname[[:space:]]+([^[:space:]]+)\)(\"?)[[:space:]]*$ ]] &&
-    [[ "${BASH_REMATCH[2]}" == "${BASH_REMATCH[4]}" ]]; then
-    n="${BASH_REMATCH[1]}"
-    c="${BASH_REMATCH[3]}"
-    a=x
+  # результат глубже /tmp; сбой — пустая, поэтому u. Иной аргумент — мимо: $( )
+  # даёт сброс в _rm_cplx
+  if [[ "${s}" != *..* && "${s}" != */./* &&
+    "${s}" =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=(\"?)\$\(dirname[[:space:]]+([^[:space:]]+)\)(\"?)[[:space:]]*$ ]] &&
+    [[ "${BASH_REMATCH[3]}" == "${BASH_REMATCH[5]}" ]]; then
+    n="${BASH_REMATCH[2]}"
+    c="${BASH_REMATCH[4]}"
+    a=
     case "${c}" in
       \"*\" | \'*\') i="${c:1:${#c}-2}" ;;
       *) i="${c}" ;;
     esac
     if [[ "${i}" =~ ${_rm_deep} ]]; then
       a=u
-    elif [[ "${c}" != \'* && "${i}" =~ ^\$([A-Za-z_][A-Za-z0-9_]*)$ && -n "${_rm_dp[${BASH_REMATCH[1]}]-}" ]]; then
-      a=u
+    elif [[ "${c}" != \'* && "${i}" =~ ^\$(\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$ ]]; then
+      i="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+      _rm_cls "${i}"
+      if [[ "${_cl}" == t && -n "${_rm_dp[${i}]-}" ]]; then a=u; fi
     fi
-    if ${piped}; then a=x; fi
-    _rm_put "${n}" "${a}" "${pp}"
-    return 0
+    if [[ -n "${a}" ]]; then
+      if ${piped}; then a=x; fi
+      _rm_put "${n}" "${a}" "${pp}"
+      return 0
+    fi
   fi
   # shellcheck disable=SC2310 # _rm_cplx — условие
   if _rm_cplx "${s}"; then
@@ -1363,8 +1385,11 @@ _rm_track1() {
     fi
     return 0
   fi
-  # Одни присваивания (возможно, после export) — значения по классу; после &&
-  # или в конвейере — x (присваивание могло не выполниться в этой оболочке).
+  # Одни присваивания (возможно, после export) — значения по классу; в конвейере —
+  # x (присваивание могло не выполниться в этой оболочке), после && — по _rm_put.
+  # Голые присваивания bash исполняет слева направо, а аргументы export раскрывает
+  # все до первого присваивания: в export HOME=/tmp/h C=$HOME/.cache у C — прежний
+  # дом, поэтому классы export считаются заранее (ec).
   # Слово присваивания с незакрытой кавычкой — значение в кавычках разрезано по
   # пробелу, и ИМЯ=/tmp/… внутри него стало бы присваиванием: сброс (_rm_wopen).
   a=0
@@ -1383,15 +1408,25 @@ _rm_track1() {
       fi
     done
     if ${n}; then
+      if ((a)); then
+        for ((i = a; i < ${#w[@]}; i++)); do
+          _rm_vclass "${w[i]#*=}"
+          ec[i]="${_vc}"
+        done
+      fi
       for ((i = a; i < ${#w[@]}; i++)); do
-        [[ "${w[i]}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]
-        n="${BASH_REMATCH[1]}"
-        c="${BASH_REMATCH[2]}"
-        _vc=x
-        ${piped} || _rm_vclass "${c}"
+        n="${w[i]%%=*}"
+        c="${w[i]#*=}"
+        if ${piped}; then
+          _vc=x
+        elif ((a)); then
+          _vc="${ec[i]}"
+        else
+          _rm_vclass "${c}"
+        fi
         _rm_put "${n}" "${_vc}" "${pp}"
         c="${c//[\"\']/}"
-        if [[ "${_rm_var[${n}]}" == t && "${c}" != */./* && "${c}" =~ ${_rm_deep} ]]; then _rm_dp[${n}]=1; fi
+        if [[ "${c}" != */./* && "${c}" =~ ${_rm_deep} ]]; then _rm_dp[${n}]=1; fi
       done
       return 0
     fi
