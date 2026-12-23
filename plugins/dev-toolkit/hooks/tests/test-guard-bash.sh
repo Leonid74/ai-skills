@@ -1228,8 +1228,28 @@ expect 2 'P=$(dirname /tmp/a/b$X); rm -rf $P'
 expect 2 'P=$(dirname /home/tmp/a/b); rm -rf $P'
 expect 2 'cd /p && OPTIND=/tmp/x && rm -rf $OPTIND/y'
 expect 2 "cd /p && S=/tmp/x && find \$S -exec sh -c 'nice rm -rf \$S/y' {} +"
-expect 2 "S=/tmp/x; find \$S -exec bash -c 'rm -rf \$S/y' {} +"
 expect 2 'export T=/tmp/a S=$T; rm -rf $S'
+# ревью 2.39.0, проход 2: у find … -exec sh -c '…' без учёта — только операнды rm в строке, пути самого
+# find раскрывает эта оболочка; опции перед -c, путь и имя оболочки; формат printf с отступом; покрытие
+expect 0 "S=/tmp/x; find \$S -name '*.log' -exec sh -c 'rm -f \"\$1\"' _ {} +"
+expect 0 "S=/tmp/x; find \"\$S\" -type d -exec bash -c 'rm -rf \"\$@\"' _ {} +"
+expect 0 "cd /tmp/x && find . -type f -exec sh -c 'rm -f \"\$1\"' _ {} +"
+expect 0 'S=/tmp/x; find $S -name bash -exec rm -f {} +'
+expect 0 'S=/tmp/x; find $S/bin/sh -ctime +1 -delete'
+expect 0 'S=/tmp/x; find $S -name flash -exec nice rm -rf $S/y {} +'
+expect 0 "S=/tmp/x; printf '  - %s\\n' a b; rm -rf \$S/y"
+expect 0 'S=/tmp/x; GIFS=$(mktemp); rm -rf $S/y'
+expect 0 'D="/tmp/a/b"; P=$(dirname "$D"); rm -rf "$P"'
+expect 0 'export D=/tmp/a/b; P=$(dirname $D); rm -rf $P'
+expect 2 "S=/tmp/x; find /tmp/x -exec sh -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find /tmp/x -exec bash -euo pipefail -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find /tmp/x -exec /bin/sh -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find /tmp/x -exec bash -lc 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find /tmp/x -exec zsh -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/home/u; find \$S -exec sh -c 'rm -f \"\$1\"' _ {} +"
+expect 2 'S=/tmp/x/h; export IFS=$(mktemp -d); rm -rf $S'
+expect 2 'S=/tmp/x; printf 0</dev/null -v S /home/u; rm -rf $S'
+expect 2 'export S=/tmp/x | cat; rm -rf $S/y'
 # here-doc до удаления — сброс и с ограничителем в кавычках (решения владельца 12.11 и 23.12.2026)
 expect 2 $'S=/tmp/x\ncat > f <<\'E\'\nt\nE\nrm -rf $S/y'
 # 2.29.0: склейка кусков, разрезанных нарезкой внутри кавычек, — только для учёта состояния
