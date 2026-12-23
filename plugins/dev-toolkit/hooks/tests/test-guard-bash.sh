@@ -1237,6 +1237,8 @@ expect 0 "cd /tmp/x && find . -type f -exec sh -c 'rm -f \"\$1\"' _ {} +"
 expect 0 'S=/tmp/x; find $S -name bash -exec rm -f {} +'
 expect 0 'S=/tmp/x; find $S/bin/sh -ctime +1 -delete'
 expect 0 'S=/tmp/x; find $S -name flash -exec nice rm -rf $S/y {} +'
+expect 0 'S=/tmp/x; find $S -name sh -type f -exec rm -rf $S/y {} +'
+expect 0 'S=/tmp/x; find $S -exec sh -c "nice rm -rf $S/y" {} +'
 expect 0 "S=/tmp/x; printf '  - %s\\n' a b; rm -rf \$S/y"
 expect 0 'S=/tmp/x; GIFS=$(mktemp); rm -rf $S/y'
 expect 0 'D="/tmp/a/b"; P=$(dirname "$D"); rm -rf "$P"'
@@ -1246,6 +1248,8 @@ expect 2 "S=/tmp/x; find /tmp/x -exec bash -euo pipefail -c 'nice rm -rf \$S/y' 
 expect 2 "S=/tmp/x; find /tmp/x -exec /bin/sh -c 'nice rm -rf \$S/y' {} +"
 expect 2 "S=/tmp/x; find /tmp/x -exec bash -lc 'nice rm -rf \$S/y' {} +"
 expect 2 "S=/tmp/x; find /tmp/x -exec zsh -c 'nice rm -rf \$S/y' {} +"
+expect 2 "S=/tmp/x; find /tmp/x -exec 'sh' -ce 'nice rm -rf \$S/y' {} +"
+expect 2 'S=/tmp/x; find /tmp/x -exec sh -c "nice rm -rf \$S/y" {} +'
 expect 2 "S=/home/u; find \$S -exec sh -c 'rm -f \"\$1\"' _ {} +"
 expect 2 'S=/tmp/x/h; export IFS=$(mktemp -d); rm -rf $S'
 expect 2 'S=/tmp/x; printf 0</dev/null -v S /home/u; rm -rf $S'
