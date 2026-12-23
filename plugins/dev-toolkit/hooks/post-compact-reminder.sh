@@ -337,7 +337,8 @@ start_awk='{ raw = length($0); gsub(/\001/, "") }
 # экранированы; порядок полей любой. Экранированная пара (и «\uXXXX») — один байт:
 # так Claude Code пишет только управляющие символы, кавычку и «\», остальное —
 # UTF-8 как есть. Печатает число или «?»: поля нет, строка не закрылась в окне
-# события или replace_all (число замен неизвестно).
+# события, событие — не Edit (у MultiEdit правок несколько) или replace_all (число
+# замен неизвестно).
 # shellcheck disable=SC2016  # $0 и прочее — переменные awk, не оболочки
 growth_awk='function len(k,  s) {
   if (!match(ev, "\"" k "\"[ \t]*:[ \t]*\"")) return -1
@@ -351,7 +352,7 @@ growth_awk='function len(k,  s) {
 END {
   o = len("old_string")
   n = len("new_string")
-  if (o < 0 || n < 0 || ev ~ /"replace_all"[ \t]*:[ \t]*true/) print "?"
+  if (o < 0 || n < 0 || ev !~ /"tool_name"[ \t]*:[ \t]*"Edit"/ || ev ~ /"replace_all"[ \t]*:[ \t]*true/) print "?"
   else print n - o
 }'
 
@@ -1310,6 +1311,13 @@ handoff_warn() {
   return 0
 }
 
+# handoff_judgeable для $1 — один раз на суд: положительный ответ помнит j
+# (локальная judge_handoff). Код — как у handoff_judgeable.
+judge_once() {
+  [[ -n "${j}" ]] || handoff_judgeable "$1" || return 1
+  j=1
+}
+
 # Суд над HANDOFF после вызова инструмента: $1 — файл, $2 — путь от корня
 # проекта (прошёл allowlist), $3 — добавка (пусто или фраза о Bash), $4 — 1, если
 # событие — Write поверх существующего файла, 0 — иная правка (оба — только
@@ -1321,42 +1329,38 @@ handoff_warn() {
 # сработавшего признака. Возвращает 0.
 judge_handoff() {
   local parts hs_found hs_bytes hs_stamps hs_more hs_nul hs_times j=''
-  local fut_n fut_s fut_d eg was s
+  local fut_n fut_s fut_d eg was
   scan_handoff "$1"
   ((hs_nul)) && return 0
   if ((hs_found)); then
     handoff_parts 0
     if [[ -n "${parts}" ]]; then
-      handoff_judgeable "$1" || return 0
-      j=1
+      judge_once "$1" || return 0
       signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: верхний блок «${handoff_head}» растёт стопкой записей — ${parts}. ${handoff_rule}${3:+ $3} ${post_tail_handoff}"
     fi
     # Переход размера через порог: awk — только когда блок после правки больше
-    # порога. «Было» не печатается, когда вычисленное меньше нуля (файл создан
-    # этой правкой, прирост вне блока) или блок не поместился в окно.
-    if [[ "${4-}" == 0 ]] && ((hs_bytes > handoff_limit)); then
+    # порога. Блок не поместился в окно — не судится: hs_bytes обрезан, и «до» по
+    # нему вышло бы меньше настоящего (ложный переход). «Было» не печатается, когда
+    # вычисленное меньше нуля (файл создан этой правкой, прирост вне блока).
+    if [[ "${4-}" == 0 ]] && ((hs_bytes > handoff_limit && !hs_more)); then
       edit_growth
       if [[ -n "${eg}" ]] && ((hs_bytes - eg <= handoff_limit)); then
-        [[ -n "${j}" ]] || { handoff_judgeable "$1" || return 0; }
-        j=1
-        s="${hs_bytes}"
+        judge_once "$1" || return 0
         was=", было $((hs_bytes - eg))"
-        ((hs_bytes < eg || hs_more)) && was=''
-        ((hs_more)) && s="не меньше ${hs_bytes}"
-        signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: верхний блок «${handoff_head}» перерос порог — стало ${s} байт${was} (порог ${handoff_limit}). ${handoff_size_rule} ${post_tail_size}"
+        ((hs_bytes < eg)) && was=''
+        signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: верхний блок «${handoff_head}» перерос порог — стало ${hs_bytes} байт${was} (порог ${handoff_limit}). ${handoff_size_rule} ${post_tail_size}"
       fi
     fi
     # Метки «Время» — словами строки (без кавычек): в них только цифры и «-:TZ».
     # shellcheck disable=SC2086
     fut_scan ${hs_times}
     if ((fut_n)); then
-      [[ -n "${j}" ]] || { handoff_judgeable "$1" || return 0; }
-      j=1
+      judge_once "$1" || return 0
       fut_signal "HANDOFF \`$2\`" "$3"
     fi
   fi
   if [[ "${4-}" == 1 ]]; then
-    [[ -n "${j}" ]] || { handoff_judgeable "$1" || return 0; }
+    judge_once "$1" || return 0
     signal+="${signal:+$'\n'}${post_head}HANDOFF \`$2\` после него: файл заменён целиком инструментом Write. ${handoff_write_rule} ${post_tail_write}"
   fi
   return 0
@@ -1547,14 +1551,10 @@ write_update() {
   )
 }
 
-# Прирост правки в байтах (2.40.0) — в eg (вызывающий объявляет его локальным);
-# событие — не Edit (у MultiEdit правок несколько) или прирост неизвестен — пусто.
-# Прирост — всей правки: изменение вне верхнего блока тоже в него входит (граница в
-# README). Возвращает 0.
+# Прирост правки Edit в байтах (2.40.0) — в eg (вызывающий объявляет его
+# локальным); неизвестен (growth_awk) — пусто. Прирост — всей правки: изменение вне
+# верхнего блока тоже в него входит (граница в README). Возвращает 0.
 edit_growth() {
-  local tn='"tool_name"[[:space:]]*:[[:space:]]*"Edit"'
-  eg=''
-  [[ "${event}" =~ ${tn} ]] || return 0
   eg="$(LC_ALL=C awk "${growth_awk}" 2>/dev/null <<<"${event}")" || eg=''
   [[ "${eg}" =~ ^-?[0-9]{1,6}$ ]] || eg=''
   return 0
