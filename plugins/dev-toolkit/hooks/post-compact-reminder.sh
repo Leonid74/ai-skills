@@ -341,7 +341,7 @@ start_awk='{ raw = length($0); gsub(/\001/, "") }
 # замен неизвестно).
 # shellcheck disable=SC2016  # $0 и прочее — переменные awk, не оболочки
 growth_awk='function len(k,  s) {
-  if (!match(ev, "\"" k "\"[ \t]*:[ \t]*\"")) return -1
+  if (!match(ev, "\"" k "\"[ \t\r]*:[ \t\r]*\"")) return -1
   s = substr(ev, RSTART + RLENGTH)
   if (!match(s, /^([^"\\]|\\.)*"/)) return -1
   s = substr(s, 1, RLENGTH - 1)
@@ -352,7 +352,7 @@ growth_awk='function len(k,  s) {
 END {
   o = len("old_string")
   n = len("new_string")
-  if (o < 0 || n < 0 || ev !~ /"tool_name"[ \t]*:[ \t]*"Edit"/ || ev ~ /"replace_all"[ \t]*:[ \t]*true/) print "?"
+  if (o < 0 || n < 0 || ev !~ /"tool_name"[ \t\r]*:[ \t\r]*"Edit"/ || ev ~ /"replace_all"[ \t\r]*:[ \t\r]*true/) print "?"
   else print n - o
 }'
 

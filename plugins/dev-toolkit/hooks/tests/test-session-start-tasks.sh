@@ -2822,58 +2822,64 @@ hsize_vectors() {
   check "${_n}: обрезан old_string после new_string — код 0" rc0
 }
 hsize_vectors системный
-each_awk hsize_vectors
-printf '15н: векторы прироста прогнаны под awk: системный%s\n' "${_awks:+, ${_awks}}"
 _new="$(rep b 601)"
-# границы порога: до ровно 12288 — переход; после ровно 12288 — нет
-put_block 12888
-run_hook "${p}" post-edit "$(evr a "${_new}")"
-check '15н: до правки ровно 12288 — код 2' rc2
-check '15н: до правки ровно 12288 — числа' err_has 'стало 12888 байт, было 12288 (порог 12288)'
-put_block 12288
-run_hook "${p}" post-edit "$(evr a "${_new}")"
-check '15н: после правки ровно 12288 — код 0' rc0
-# блок уже был выше порога: рост, уменьшение — молчание; переход вниз — тоже
-put_block 12889
-run_hook "${p}" post-edit "$(evr a "${_new}")"
-check '15н: рост выше порога (было 12289) — код 0' rc0
-put_block 13000
-run_hook "${p}" post-edit "$(evr "${_new}" a)"
-check '15н: уменьшение выше порога — код 0' rc0
-put_block 12000
-run_hook "${p}" post-edit "$(evr "${_new}" a)"
-check '15н: переход вниз — код 0' rc0
-# не судится: replace_all (число замен неизвестно), MultiEdit, создание через Write, Bash
-put_block 12800
-run_hook "${p}" post-edit "$(evr a "${_new}" true)"
-check '15н: replace_all — код 0' rc0
-run_hook "${p}" post-edit "$(evr a "${_new}" false MultiEdit)"
-check '15н: MultiEdit — код 0' rc0
-run_hook "${p}" post-edit "$(evw "${_hf}" create)"
-check '15н: создание через Write — код 0' rc0
-run_hook "${p}" post-bash "$(evb 10)"
-check '15н: Bash-вызов в окне — код 0' rc0
-# Write поверх файла — только свой сигнал 2.37.0
-run_hook "${p}" post-edit "$(evw "${_hf}" update)"
-check '15н: Write поверх файла — сигнал о замене' err_has 'файл заменён целиком инструментом Write'
-check '15н: Write поверх файла — без сигнала о размере' hasnt 'перерос порог'
-# без заголовка блока — иной формат, не судится
-printf '# HANDOFF: s\n\n%s\n' "$(rep a 12800)" >"${_hf}"
-run_hook "${p}" post-edit "$(evr a "${_new}")"
-check '15н: файл без заголовка блока — код 0' rc0
-# создание правкой Edit (пустой old_string): вычисленное «до» меньше нуля — сигнал без «было»
-put_block 13000
-run_hook "${p}" post-edit "$(evr '' "$(rep b 13040)")"
-check '15н: «до» меньше нуля — код 2' rc2
-check '15н: «до» меньше нуля — без «было»' err_has 'стало 13000 байт (порог 12288)'
-# стопка меток и размер — две причины одного сигнала
-_body="$(snap 2)"$'\n'"$(snap 1)"$'\n'"$(rep a 12200)"
-put_handoff "${_hf}" "${_body}"
-_n="$(($(bytes "${_body}") + 2))"
-run_hook "${p}" post-edit "$(evr a "${_new}")"
-check '15н: метки и размер — код 2' rc2
-check '15н: метки и размер — две причины, каждая своей строкой' err_exact \
-  "${_post_head}${_hpost/HANDOFF-x.md/HANDOFF-s.md}${_hst2}. ${_hrule} ${_hpost_tail}"$'\n'"${_post_head}${_hsz_head}стало ${_n} байт, было $((_n - 600)) (порог 12288). ${_hsz_rule} ${_hsz_tail}"
+# hsize_cases <имя awk>: границы порога, что не судится и сочетания — тоже под каждым awk.
+hsize_cases() {
+  local _n="15н (awk: $1)" _body _sz
+  # границы порога: до ровно 12288 — переход; после ровно 12288 — нет
+  put_block 12888
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: до правки ровно 12288 — код 2" rc2
+  check "${_n}: до правки ровно 12288 — числа" err_has 'стало 12888 байт, было 12288 (порог 12288)'
+  put_block 12288
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: после правки ровно 12288 — код 0" rc0
+  # блок уже был выше порога: рост, уменьшение — молчание; переход вниз — тоже
+  put_block 12889
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: рост выше порога (было 12289) — код 0" rc0
+  put_block 13000
+  run_hook "${p}" post-edit "$(evr "${_new}" a)"
+  check "${_n}: уменьшение выше порога — код 0" rc0
+  put_block 12000
+  run_hook "${p}" post-edit "$(evr "${_new}" a)"
+  check "${_n}: переход вниз — код 0" rc0
+  # не судится: replace_all (число замен неизвестно), MultiEdit, создание через Write, Bash
+  put_block 12800
+  run_hook "${p}" post-edit "$(evr a "${_new}" true)"
+  check "${_n}: replace_all — код 0" rc0
+  run_hook "${p}" post-edit "$(evr a "${_new}" false MultiEdit)"
+  check "${_n}: MultiEdit — код 0" rc0
+  run_hook "${p}" post-edit "$(evw "${_hf}" create)"
+  check "${_n}: создание через Write — код 0" rc0
+  run_hook "${p}" post-bash "$(evb 10)"
+  check "${_n}: Bash-вызов в окне — код 0" rc0
+  # Write поверх файла — только свой сигнал 2.37.0
+  run_hook "${p}" post-edit "$(evw "${_hf}" update)"
+  check "${_n}: Write поверх файла — сигнал о замене" err_has 'файл заменён целиком инструментом Write'
+  check "${_n}: Write поверх файла — без сигнала о размере" hasnt 'перерос порог'
+  # без заголовка блока — иной формат, не судится
+  printf '# HANDOFF: s\n\n%s\n' "$(rep a 12800)" >"${_hf}"
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: файл без заголовка блока — код 0" rc0
+  # создание правкой Edit (пустой old_string): вычисленное «до» меньше нуля — сигнал без «было»
+  put_block 13000
+  run_hook "${p}" post-edit "$(evr '' "$(rep b 13040)")"
+  check "${_n}: «до» меньше нуля — код 2" rc2
+  check "${_n}: «до» меньше нуля — без «было»" err_has 'стало 13000 байт (порог 12288)'
+  # стопка меток и размер — две причины одного сигнала
+  _body="$(snap 2)"$'\n'"$(snap 1)"$'\n'"$(rep a 12200)"
+  put_handoff "${_hf}" "${_body}"
+  _sz="$(($(bytes "${_body}") + 2))"
+  run_hook "${p}" post-edit "$(evr a "${_new}")"
+  check "${_n}: метки и размер — код 2" rc2
+  check "${_n}: метки и размер — две причины, каждая своей строкой" err_exact \
+    "${_post_head}${_hpost/HANDOFF-x.md/HANDOFF-s.md}${_hst2}. ${_hrule} ${_hpost_tail}"$'\n'"${_post_head}${_hsz_head}стало ${_sz} байт, было $((_sz - 600)) (порог 12288). ${_hsz_rule} ${_hsz_tail}"
+}
+hsize_cases системный
+each_awk hsize_vectors
+each_awk hsize_cases
+printf '15н: векторы прироста прогнаны под awk: системный%s\n' "${_awks:+, ${_awks}}"
 # awk — только когда блок больше порога (заглушка раздела 15л оставляет метку)
 _extra_env=("PATH=${_root}/slstub:${PATH}")
 put_block 12288
