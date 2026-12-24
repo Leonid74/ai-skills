@@ -118,6 +118,7 @@ function base(level, pass, split) {
     verifyProtocol: "PROTO",
     sweepBrief: "SWEEP",
     files: ["src/a.php", "src/b.php"],
+    skipList: [RULE],
     angles: mkAngles({ medium: 3, high: 5, xhigh: 9, max: 9 }[level], split),
   };
 }
@@ -158,7 +159,7 @@ function sup(file, line, security = false) {
   return {
     file,
     line,
-    rule: "R",
+    rule: RULE,
     summary: `подавлено ${file}:${line}`,
     security,
   };
@@ -195,6 +196,8 @@ function isSweep(o) {
   return o.label.startsWith("sweep-finder");
 }
 const EMPTY = { candidates: [], suppressed: [] };
+// Пункт skip-list прогона: не короче 12 знаков, иначе цитата не принимается.
+const RULE = "Не репортить стиль именования";
 // Строка понижения модели — дословно из SKILL.md: стенд сверяет её и с текстом скилла.
 const DOWN =
   "⚠️ ПОНИЖЕНИЕ МОДЕЛИ: `opus` не ответил — все агенты прогона шли на `sonnet` (решение владельца 31.10.2026)";
@@ -323,7 +326,7 @@ function checkSums(a) {
   // Цитату правила сессия сверяет со skip-list брифа (SKILL.md, фаза 3, «Сверка цитат подавления»).
   assert.deepEqual(
     result.suppressed[0].rules.map((r) => r.rule),
-    ["R", "R", "R", "R"],
+    [RULE, RULE, RULE, RULE],
     "suppressed несёт цитату правила каждого подавившего finder'а",
   );
   checkSums(result.agents);
@@ -1241,7 +1244,7 @@ console.log("ok 6 проверка args");
   assert.equal(verifiers.length, 1, "поднятое из suppressed проверено");
   assert.match(
     candidatesOf(verifiers[0].prompt)[0].skip_note || "",
-    /^под skip-list: R/,
+    /^под skip-list: Не репортить/,
   );
   assert.ok(
     result.notes.some(
@@ -2271,17 +2274,21 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
   assert.equal(L.source, "угол1");
 
   // (б) high: два finder'а подавили одну локацию разными правилами — обе цитаты.
-  const two = await runScript(base("high", 1), (p, o) => {
+  const twoArgs = {
+    ...base("high", 1),
+    skipList: ["правило номер один", "правило номер два"],
+  };
+  const two = await runScript(twoArgs, (p, o) => {
     if (isFinder(o)) {
       if (o.label.startsWith("угол 1"))
         return {
           candidates: [],
-          suppressed: [supWith("src/a.php", 60, "один")],
+          suppressed: [supWith("src/a.php", 60, "правило номер один")],
         };
       if (o.label.startsWith("угол 3"))
         return {
           candidates: [],
-          suppressed: [supWith("src/a.php", 60, "два")],
+          suppressed: [supWith("src/a.php", 60, "правило номер два")],
         };
       return EMPTY;
     }
@@ -2291,8 +2298,16 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
     two.result.suppressed.map((x) => x.rules),
     [
       [
-        { by: "угол1", rule: "один", summary: "подавлено src/a.php:60" },
-        { by: "угол3", rule: "два", summary: "подавлено src/a.php:60" },
+        {
+          by: "угол1",
+          rule: "правило номер один",
+          summary: "подавлено src/a.php:60",
+        },
+        {
+          by: "угол3",
+          rule: "правило номер два",
+          summary: "подавлено src/a.php:60",
+        },
       ],
     ],
     "цитата каждого подавившего finder'а",
@@ -2594,7 +2609,7 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
     true,
     "признак поднятой записи доходит до выжившего",
   );
-  assert.equal(s.skip_note, "под skip-list: R");
+  assert.equal(s.skip_note, `под skip-list: ${RULE}`);
   assert.equal(
     s.failure_scenario,
     "finder отнёс кандидата к skip-list; сценарий отказа не указан",
@@ -3196,3 +3211,78 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
   );
   console.log("ok 46 границы ноты, цитат, заглушки и хвоста");
 }
+
+// 47. medium/high: подавление finder'а без признака security принимается, только если цитата — фрагмент одного пункта
+//     skip-list прогона (№31); иначе — кандидат с нотой. Регистр, перенос строки, разметка и кавычки — не расхождение.
+{
+  const items = [
+    "Не репортить неполный пересказ, если утверждение\n  верно и `действие` не меняется",
+    "Не репортить стиль именования",
+  ];
+  const one = (skipList, rule, level = "high") =>
+    runScript({ ...base(level, 1), skipList }, (p, o) =>
+      isFinder(o)
+        ? o.label.startsWith("угол 1")
+          ? { candidates: [], suppressed: [{ ...sup("src/a.php", 80), rule }] }
+          : EMPTY
+        : verdicts(p, () => "PLAUSIBLE"),
+    );
+  for (const rule of [
+    "неполный пересказ, если утверждение верно и действие",
+    "«Не репортить **стиль** именования…»",
+  ]) {
+    const { result } = await one(items, rule);
+    assert.equal(result.suppressed.length, 1, `принято: ${rule}`);
+    assert.equal(result.survivors.length, 0);
+  }
+  for (const [skipList, rule, level] of [
+    [[], items[1], "high"],
+    [items, "Не репортить расхождение типов", "high"],
+    [items, "Не репортить", "high"],
+    [items, "не меняется Не репортить стиль", "high"],
+    [items, "", "medium"],
+    [items, undefined, "high"],
+  ]) {
+    const { result } = await one(skipList, rule, level);
+    assert.equal(result.suppressed.length, 0, `не принято: ${rule}`);
+    assert.equal(result.survivors[0].promoted, true);
+    assert.ok(result.notes.some((n) => /цитаты нет в skip-list/.test(n)));
+    assert.equal(result.mode, "полный");
+  }
+  for (const bad of [undefined, "Не репортить стиль", [""], [1]])
+    await assert.rejects(
+      runScript({ ...base("high", 1), skipList: bad }, () => null),
+      /args\.skipList: обязательный/,
+    );
+  console.log("ok 47 цитата подавления finder'а сверяется со skip-list");
+}
+
+// 48. duplicate_of — из любой согласной записи вердикта (№60 (1)), а не только из первой.
+for (const [first, second] of [
+  ["", "угол1#1"],
+  ["нет такого", "угол1#1"],
+  ["угол1#1", ""],
+]) {
+  const { result } = await runScript(base("high", 1), (p, o) => {
+    if (isFinder(o))
+      return /^угол [13] /.test(o.label)
+        ? { candidates: [cand("src/a.php", 5, o.label)], suppressed: [] }
+        : EMPTY;
+    const v = (id, duplicate_of) => ({
+      id,
+      verdict: "CONFIRMED",
+      evidence: "e",
+      security: false,
+      duplicate_of,
+    });
+    return {
+      verdicts: [v("угол1#1", ""), v("угол3#1", first), v("угол3#1", second)],
+    };
+  });
+  assert.deepEqual(
+    result.duplicates.map((d) => d.source),
+    ["угол3"],
+  );
+  assert.equal(result.survivors.length, 1);
+}
+console.log("ok 48 duplicate_of из любой согласной записи");

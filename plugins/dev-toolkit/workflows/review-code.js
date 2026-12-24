@@ -58,6 +58,8 @@ const MAX_WAVE = 16;
 const MAX_PATH_LENGTH = 300;
 // Хвост из одного агента забирает задание у предыдущей волны, если в ней не меньше стольких.
 const TAIL_DONOR_MIN = 3;
+// Самая короткая цитата правила, по которой подавление finder'а принимается (пункт 2 skip-list).
+const MIN_QUOTE = 12;
 // Заглушки записи, у которой своего сценария нет (подавление finder'ом), — дословно как в SKILL.md.
 const FINDER_SKIP_SCENARIO =
   "finder отнёс кандидата к skip-list; сценарий отказа не указан";
@@ -81,6 +83,7 @@ const ARGS_FIELDS = [
   "sweepBrief",
   "files",
   "angles",
+  "skipList",
   "frame",
   "extraAngles",
 ];
@@ -299,6 +302,16 @@ for (const key of Object.keys(input)) {
       `args.${key}: неизвестное поле (допустимы: ${ARGS_FIELDS.join(", ")}) — ключ не удалять ради повтора: исправить имя на поле из таблицы «Поле args» SKILL.md, а если такого поля нет — режим Agent`,
     );
   }
+}
+// Обязателен по той же причине, что sessionBelowOpus: молчаливый [] отправил бы на верификацию каждое подавление.
+const skipList = input.skipList;
+if (
+  !Array.isArray(skipList) ||
+  skipList.some((r) => typeof r !== "string" || !r.trim())
+) {
+  throw new Error(
+    "args.skipList: обязательный список строк — пункты skip-list этого прогона дословно, по строке на пункт; skip-list нет — []",
+  );
 }
 const files = Array.isArray(input.files) ? input.files : [];
 if (!files.length || files.some((f) => typeof f !== "string" || !f)) {
@@ -900,6 +913,29 @@ function missingFields(c) {
 }
 
 /**
+ * Текст к виду сверки цитаты: без регистра, пробелов, разметки и кавычек (SKILL.md, «Сверка цитат подавления»).
+ *
+ * @param {string} s цитата или пункт skip-list.
+ * @returns {string} нормализованный текст.
+ */
+function normQuote(s) {
+  return s.toLowerCase().replace(/[\s*`_«»"'“”„]/g, "");
+}
+const skipItems = skipList.map(normQuote);
+
+/**
+ * Есть ли цитата правила в skip-list прогона: непрерывный фрагмент одного пункта не короче MIN_QUOTE.
+ *
+ * @param {unknown} rule цитата из записи suppressed.
+ * @returns {boolean} true — подавление finder'а можно принять без верификации.
+ */
+function quoteInSkipList(rule) {
+  if (typeof rule !== "string") return false;
+  const q = normQuote(rule).replace(/^\p{P}+|\p{P}+$/gu, "");
+  return q.length >= MIN_QUOTE && skipItems.some((r) => r.includes(q));
+}
+
+/**
  * Принимает ответ finder'а: потолок (в порядке возврата), нормализация путей, id, отсев точных дублей.
  * Подавление finder'ом не принимается на веру: на xhigh и max (пункт 1 skip-list) и для
  * security-записей (пункт 4) запись suppressed превращается в обычного кандидата с пометкой — снять
@@ -936,7 +972,11 @@ function accept(reply, source, cap) {
     const norm = normalizePath(s.file);
     if (norm.status === "unsafe") {
       reject(s, source);
-    } else if (NO_SELF_SUPPRESS.includes(level) || isSecurity(s)) {
+    } else if (
+      NO_SELF_SUPPRESS.includes(level) ||
+      isSecurity(s) ||
+      !quoteInSkipList(s.rule)
+    ) {
       promoted.push({
         file: s.file,
         line: s.line,
@@ -1002,7 +1042,7 @@ function accept(reply, source, cap) {
       );
     if (c.promoted)
       notes.push(
-        `${source}: подавление ${norm.path}:${c.line} finder'ом не принято (${NO_SELF_SUPPRESS.includes(level) ? `уровень ${level}` : "security"}) — кандидат отправлен на верификацию`,
+        `${source}: подавление ${norm.path}:${c.line} finder'ом не принято (${NO_SELF_SUPPRESS.includes(level) ? `уровень ${level}` : isSecurity(c) ? "security" : "цитаты нет в skip-list прогона"}) — кандидат отправлен на верификацию`,
       );
     const missing = c.promoted ? [] : missingFields(c);
     if (missing.length && !isSecurity(c)) {
@@ -1189,7 +1229,10 @@ async function verifyAll(candidates, phaseTitle) {
             security: matches.some((m) => m.security !== false),
             // Цитаты правила всех согласных записей (для SUPPRESSED): сверяется каждая.
             quotes: [...new Set(matches.map((m) => m.evidence))],
-            duplicate_of: v.duplicate_of,
+            // Пометка дубля — первая пригодная из согласных записей: иначе терялась бы заполненная во второй.
+            duplicate_of: matches
+              .map((m) => m.duplicate_of)
+              .find((id) => id && id !== c.id && groupIds.has(id)),
           });
         }
       }
