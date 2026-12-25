@@ -919,7 +919,7 @@ function missingFields(c) {
  * @returns {string} нормализованный текст.
  */
 function normQuote(s) {
-  return s.toLowerCase().replace(/[\s*`_«»"'“”„]/g, "");
+  return s.toLowerCase().replace(/[\s*`_«»"'“”„‘’]/g, "");
 }
 const skipItems = skipList.map(normQuote);
 
@@ -937,8 +937,8 @@ function quoteInSkipList(rule) {
 
 /**
  * Принимает ответ finder'а: потолок (в порядке возврата), нормализация путей, id, отсев точных дублей.
- * Подавление finder'ом не принимается на веру: на xhigh и max (пункт 1 skip-list) и для
- * security-записей (пункт 4) запись suppressed превращается в обычного кандидата с пометкой — снять
+ * Подавление finder'ом не принимается на веру: на xhigh и max, без цитаты из skip-list прогона (пункт 1 skip-list)
+ * и для security-записей (пункт 4) запись suppressed превращается в обычного кандидата с пометкой — снять
  * его могут только верификаторы.
  *
  * Кандидат без обязательных полей не принимается: он уходит в rejected с нотой, а прогон становится
@@ -996,7 +996,8 @@ function accept(reply, source, cap) {
   // Порядок возврата сохраняется: никакой признак от самого finder'а (security, категория) не
   // даёт приоритета при срезе — иначе содержимое диффа управляло бы тем, что дойдёт до
   // верификации. Записи, поднятые из suppressed, потолок кандидатов не делят (у них свой, того же
-  // размера): заполнив candidates до потолка, finder не может вытеснить ими подавленное.
+  // размера): заполнив candidates до потолка, finder не может вытеснить ими подавленное. Поднятые по security — под
+  // отдельным потолком: иначе их вытеснили бы подавления с неточной цитатой, которые до 2.43.0 не поднимались.
   // Всё срезанное сохраняется в overflow и делает прогон деградированным.
   // Из записи finder'а берутся только поля схемы. Служебные ключи (promoted, relatedLocation и
   // любые другие) ставит скрипт: принятые от агента, они отключили бы проверку обязательных
@@ -1006,8 +1007,13 @@ function accept(reply, source, cap) {
       CANDIDATE_FIELDS.filter((f) => f in c).map((f) => [f, c[f]]),
     ),
   );
-  const kept = [...own.slice(0, cap), ...promoted.slice(0, cap)];
-  const cut = [...own.slice(cap), ...promoted.slice(cap)];
+  const pools = [
+    own,
+    promoted.filter((c) => c.security),
+    promoted.filter((c) => !c.security),
+  ];
+  const kept = pools.flatMap((p) => p.slice(0, cap));
+  const cut = pools.flatMap((p) => p.slice(cap));
   for (const c of own.slice(cap)) {
     const norm = normalizePath(c.file);
     if (norm.status !== "unsafe")
@@ -1451,8 +1457,8 @@ const duplicates = judged
 
 // Подавление finder'ом считается по локациям; локация, которую хоть один finder передал в обычный
 // список, — не подавлена (пункт 1 skip-list): её судьбу решила верификация либо отклонение по
-// обязательным полям (тогда она видна в rejected). В записи — цитата каждого подавившего finder'а:
-// сессия сверяет каждую (фаза 3). Полей сценария у записи suppressed нет по схеме — заглушка по
+// обязательным полям (тогда она видна в rejected). В записи — цитата каждого подавившего finder'а: они
+// уже сверены при приёмке (quoteInSkipList). Полей сценария у записи suppressed нет по схеме — заглушка по
 // прецеденту поднятой записи.
 const poolLocations = new Set([
   ...judged.map(locKey),

@@ -3218,6 +3218,7 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
   const items = [
     "Не репортить неполный пересказ, если утверждение\n  верно и `действие` не меняется",
     "Не репортить стиль именования",
+    "Don’t report “naming” nits",
   ];
   const one = (skipList, rule, level = "high") =>
     runScript({ ...base(level, 1), skipList }, (p, o) =>
@@ -3230,6 +3231,9 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
   for (const rule of [
     "неполный пересказ, если утверждение верно и действие",
     "«Не репортить **стиль** именования…»",
+    "- не репортить стиль именования.",
+    "Don't report 'naming' nits",
+    "тиль именован",
   ]) {
     const { result } = await one(items, rule);
     assert.equal(result.suppressed.length, 1, `принято: ${rule}`);
@@ -3239,6 +3243,7 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
     [[], items[1], "high"],
     [items, "Не репортить расхождение типов", "high"],
     [items, "Не репортить", "high"],
+    [items, "тиль именова", "high"],
     [items, "не меняется Не репортить стиль", "high"],
     [items, "", "medium"],
     [items, undefined, "high"],
@@ -3254,6 +3259,26 @@ console.log("ok 28 повтор без opus: все роли на sonnet, стр
       runScript({ ...base("high", 1), skipList: bad }, () => null),
       /args\.skipList: обязательный/,
     );
+  // Шесть подавлений с неточной цитатой не вытесняют из проверки седьмое — с признаком security.
+  for (const level of ["medium", "high"]) {
+    const { result } = await runScript(
+      { ...base(level, 1), skipList: items },
+      (p, o) =>
+        isFinder(o)
+          ? {
+              candidates: [],
+              suppressed: o.label.startsWith("угол 1")
+                ? [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+                    ...sup("src/a.php", n * 10, n === 7),
+                    rule: "пересказ правила",
+                  }))
+                : [],
+            }
+          : verdicts(p, () => "PLAUSIBLE"),
+    );
+    assert.equal(result.survivors.filter((s) => s.security).length, 1);
+    assert.deepEqual([result.overflow.length, result.mode], [0, "полный"]);
+  }
   console.log("ok 47 цитата подавления finder'а сверяется со skip-list");
 }
 
