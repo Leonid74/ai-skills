@@ -1095,7 +1095,9 @@ CLAUDE.md», «убери устаревшее из памяти проекта�
   (`pw-play` → `paplay` → `ffplay` → `play` → `aplay` → `canberra-gtk-play`)
   и системные звуки (`/usr/share/sounds/freedesktop/…`). Если плеера нет
   (например чистая tmux/SSH-сессия) — падает на **terminal bell** (`\a`):
-  разное число гудков для двух событий.
+  разное число гудков для двух событий. В tmux звонок приходит в окно того
+  Claude, который позвал, и tmux помечает это окно знаком `!` (если оно не
+  открыто на экране).
 - **Никогда не блокирует Claude** — хук всегда завершается кодом 0.
 - Посмотреть/отключить — меню `/hooks`.
 
@@ -1260,7 +1262,8 @@ ai-skills/
             │                            состояния не по формату, верхний блок HANDOFF — стопка или правкой Edit
             │                            перешёл порог размера, метка времени из будущего или HANDOFF заменён
             │                            инструментом Write
-            └── tests/                ← test-guard-bash.sh, test-post-compact-reminder.sh, test-session-start-tasks.sh
+            └── tests/                ← test-guard-bash.sh, test-post-compact-reminder.sh, test-session-start-tasks.sh,
+                                         test-notify-sound.sh
 ```
 
 > Плагин `andrej-karpathy-skills` подключён как внешний GitHub source ([multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills)) и не хранится локально в репозитории.
