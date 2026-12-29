@@ -735,12 +735,13 @@ jq -n --arg d "${_repo}" '{model:{display_name:"M"},workspace:{current_dir:$d}}'
 run ok - - nowait
 check 'имя ветки очищено' "${_out#* | }" $'M | \xee\x82\xa0 x31mYZé'
 
-# --- узкий экран: ступени по COLUMNS ---------------------------------------------
-# Уже 80 колонок ступень выбирается по видимой длине: каждая строка вывода
-# помещается в «COLUMNS − 4» — она, иначе следующая (полная → средняя → сжатая
-# → две строки; у средней, сжатой и двух строк следом пробуется та же ступень с
-# веткой, укороченной до 20 знаков). Не поместилась ни одна — три строки, уже
-# без проверки. От 80 колонок строка всегда полная.
+# --- раскладки по COLUMNS ----------------------------------------------------------
+# Раскладка выбирается по видимой длине на любой ширине: первая, у которой каждая
+# строка помещается в «COLUMNS − 4». Порядок: полная → средняя (без user@host и
+# слов) → сжатая (без папки) → две строки → три строки с веткой на своей → три
+# строки с моделью на своей → лимиты в двух строках. В средней, сжатой и так далее
+# следом пробуется та же раскладка с веткой, укороченной под свободное место. Не
+# поместилась ни одна — последняя, уже без проверки.
 _i=$'\xee\x82\xa0'
 _e=$'\xe2\x80\xa6'
 _b=$'\033[01;34m'
@@ -833,31 +834,41 @@ fits_check() {
   out_check "${_d1}: ширина $((_n + 3)) — следующая попытка" "${_next}"
 }
 
+_mo="Opus 5.5 ${_sep} high"
 _lim="5h 37% 2h29m | 7d 61% 1.2${_x}"
 _l1="Ctx 42% ${_dot} 5h 37% 2h29m"
 _l2="7d 61% 1.2${_x}"
-_nf="u@h:~/w | Opus 5.5 ${_sep} high | Context 42% | 5h 37% (resets in 2h29m) | 7d 61% 1.2${_x} | cache warm 31m | ${_i} main"
+_nf="u@h:~/w | ${_mo} | Context 42% | 5h 37% (resets in 2h29m) | 7d 61% 1.2${_x} | cache warm 31m | ${_i} main"
 # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-_nm="~/w | Opus 5.5 | Ctx 42% | ${_lim} | cache 31m | ${_i} main"
-_nc="${_l1} ${_dot} ${_l2} ${_dot} cache 31m ${_dot} ${_i} main"
-_nt="${_l1} ${_dot} ${_l2}"$'\n'"cache 31m ${_dot} ${_i} main"
-_n3="${_l1}"$'\n'"${_l2}"$'\n'"cache 31m ${_dot} ${_i} main"
+_nm="~/w | ${_mo} | Ctx 42% | ${_lim} | warm 31m | ${_i} main"
+_nc="${_mo} ${_dot} ${_l1} ${_dot} ${_l2} ${_dot} warm 31m ${_dot} ${_i} main"
+_nt="${_l1} ${_dot} ${_l2}"$'\n'"${_mo} ${_dot} warm 31m ${_dot} ${_i} main"
+# Три строки, лимиты сжаты (без пробелов вокруг точек), прочие строки обычные.
+_n4="Ctx 42%${_dot}5h 37% 2h29m${_dot}${_l2}"$'\n'"${_mo} ${_dot} warm 31m"$'\n'"${_i} main"
+# Лимиты не помещаются и так — неделя уходит к модели; затем сжимается только та
+# строка, которая не помещается: сначала пробелы вокруг точек, потом внутри.
+_n5="${_l1}"$'\n'"${_l2} ${_dot} ${_mo}"$'\n'"warm 31m ${_dot} ${_i} main"
+_n5t="${_l1}"$'\n'"${_l2}${_dot}${_mo}"$'\n'"warm 31m ${_dot} ${_i} main"
+_thin2="7d 61%1.2${_x}${_dot}Opus 5.5${_sep}high"
+_n5n="${_l1}"$'\n'"${_thin2}"$'\n'"warm 31m ${_dot} ${_i} main"
+_n20="Ctx 42%${_dot}5h 37%2h29m"$'\n'"${_thin2}"$'\n'"warm 31m${_dot}${_i} main"
 narrow_fixture "${_nrepo}"
 narrow - NO_COLOR=1
 out_check 'без COLUMNS: полная строка' "${_nf}"
-# Порог узкого экрана: от 80 колонок — полная строка, хотя она не помещается.
-for _v in 80 81 110 200 9999; do
+for _v in 110 200 9999; do
   narrow "${_v}" NO_COLOR=1
   check "ширина ${_v}: полная строка" "${_out}" "${_nf}"
 done
-narrow 79 NO_COLOR=1
-check 'ширина 79: средняя строка' "${_out}" "${_nm}"
+fits_check 'полная' "${_nf}" "${_nm}" NO_COLOR=1
 fits_check 'средняя' "${_nm}" "${_nc}" NO_COLOR=1
 fits_check 'сжатая' "${_nc}" "${_nt}" NO_COLOR=1
-fits_check 'две строки' "${_nt}" "${_n3}" NO_COLOR=1
-# Три строки — последняя ступень, выводится и когда не помещается.
+fits_check 'две строки' "${_nt}" "${_n4}" NO_COLOR=1
+fits_check 'три строки, лимиты сжаты' "${_n4}" "${_n5}" NO_COLOR=1
+fits_check 'неделя у модели' "${_n5}" "${_n5t}" NO_COLOR=1
+fits_check 'неделя у модели, сжатая' "${_n5t}" "${_n5n}" NO_COLOR=1
+# Последняя раскладка выводится и когда не помещается: сжато всё, что не влезло.
 narrow 20 NO_COLOR=1
-out_check 'ширина 20: три строки' "${_n3}"
+out_check 'ширина 20: последняя раскладка' "${_n20}"
 
 # COLUMNS не число из 1–4 цифр или меньше 20 — полная строка, без ошибок.
 # 18446744073709551650 — 2^64 + 34: без потолка длины арифметика bash дала бы 34.
@@ -877,15 +888,15 @@ done
 # Ведущие нули — десятичное число, а не восьмеричное («079» в $(( )) — ошибка).
 for _v in 79 0079; do
   narrow "${_v}" NO_COLOR=1
-  out_check "COLUMNS=${_v}: средняя строка" "${_nm}"
+  out_check "COLUMNS=${_v}: сжатая строка" "${_nc}"
 done
 narrow 0020 NO_COLOR=1
-check 'COLUMNS=0020: три строки' "${_out}" "${_n3}"
+check 'COLUMNS=0020: последняя раскладка' "${_out}" "${_n20}"
 
-# Мост в tmux от ступени не зависит: вызов один и тот же на средней (ширина
-# 79), сжатой (61), в двух строках (40) и в трёх (30).
+# Мост в tmux от раскладки не зависит: вызов один и тот же на средней (ширина
+# 100), сжатой (79), в двух строках (40), в трёх (36) и в последней (20).
 _bridge="timeout [-s] [KILL] [1] [tmux] [if] [-F] [-t] [%7] [${_cond_pre}#{!=:#{@claude_ctx},42},0}] [set -p -t %7 @claude_ctx 42] ${_null}"
-for _v in "79:${_nm}" "61:${_nc}" "40:${_nt}" "30:${_n3}"; do
+for _v in "100:${_nm}" "79:${_nc}" "40:${_nt}" "36:${_n4}" "20:${_n20}"; do
   _extra=("STATUSLINE_NOW=${_now}" USER=u HOSTNAME=h NO_COLOR=1 "COLUMNS=${_v%%:*}")
   run ok "${_T}" %7
   _extra=()
@@ -898,7 +909,7 @@ _cyr="${_root}/папка-проекта"
 mkdir -p "${_cyr}"
 small_fixture "${_cyr}"
 # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-fits_check 'кириллица в папке, средняя' "~/папка-проекта | Opus 5.5 | Ctx 42%" 'Ctx 42%' NO_COLOR=1
+fits_check 'кириллица в папке, средняя' "~/папка-проекта | ${_mo} | Ctx 42%" "${_mo} ${_dot} Ctx 42%" NO_COLOR=1
 narrow_fixture "${_nrepo}"
 
 # Цвета в длину не входят: на границе с цветами выбирается та же ступень, что
@@ -907,49 +918,50 @@ narrow_fixture "${_nrepo}"
 small_fixture "${_nrepo}"
 fits_check 'цвета, полная: зелёный и синий' \
   "${_g}u@h${_z}:${_b}~/w${_z} | Opus 5.5 ${_sep} high | Context 42% | ${_i} main" \
-  "${_b}~/w${_z} | Opus 5.5 | Ctx 42% | ${_i} main"
+  "${_b}~/w${_z} | ${_mo} | Ctx 42% | ${_i} main"
 small_fixture "${_nrepo}" 85
 fits_check 'цвета, средняя: красный' \
-  "${_b}~/w${_z} | Opus 5.5 | ${_r}Ctx 85%${_z} | ${_i} main" "${_r}Ctx 85%${_z} ${_dot} ${_i} main"
+  "${_b}~/w${_z} | ${_mo} | ${_r}Ctx 85%${_z} | ${_i} main" "${_mo} ${_dot} ${_r}Ctx 85%${_z} ${_dot} ${_i} main"
 narrow_fixture "${_nrepo}"
 fits_check 'цвета, средняя: жёлтый' \
-  "${_b}~/w${_z} | Opus 5.5 | Ctx 42% | 5h 37% 2h29m | ${_y}${_l2}${_z} | cache 31m | ${_i} main" \
-  "${_l1} ${_dot} ${_y}${_l2}${_z} ${_dot} cache 31m ${_dot} ${_i} main"
-# Отсчёт на ступенях после полной — без слов и при проценте от 80 (красный).
+  "${_b}~/w${_z} | ${_mo} | Ctx 42% | 5h 37% 2h29m | ${_y}${_l2}${_z} | warm 31m | ${_i} main" \
+  "${_mo} ${_dot} ${_l1} ${_dot} ${_y}${_l2}${_z} ${_dot} warm 31m ${_dot} ${_i} main"
+# Отсчёт в раскладках после полной — без слов и при проценте от 80 (красный).
 narrow_fixture "${_nrepo}" '{"caching_observed":false}' 85
 narrow 79 NO_COLOR=1
 # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-out_check 'средняя, 5h 85%: отсчёт без слов' "~/w | Opus 5.5 | Ctx 42% | 5h 85% 1.7${_x} 2h29m | ${_l2} | ${_i} main"
+out_check 'средняя, 5h 85%: отсчёт без слов' "~/w | ${_mo} | Ctx 42% | 5h 85% 1.7${_x} 2h29m | ${_l2} | ${_i} main"
 
-# Длинная ветка: на ступенях после полной следом пробуется та же ступень с
-# укороченной веткой. Сегментов мало (только контекст) — иначе уже 80 колонок
-# полная и средняя строки с такой веткой не помещаются.
+# Длинная ветка: в каждой раскладке после полной она укорачивается ровно под
+# свободное место, но не короче 20 знаков, — дальше следующая раскладка. На своей
+# строке ветка снова целиком. Сегментов мало (только контекст).
 _long='feat/statusline-narrow-screens'
-_short="feat/statusline-nar${_e}"
+# cutb <знаков>: ветка, укороченная до стольких знаков вместе с «…».
+cutb() { printf '%s%s' "${_long:0:$(($1 - 1))}" "${_e}"; }
 nbranch "${_long}"
 check 'тестовая ветка создана' "$?" 0
 small_fixture "${_nrepo}"
-_lf="u@h:~/w | Opus 5.5 ${_sep} high | Context 42% | ${_i} ${_long}"
 # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-_lm="~/w | Opus 5.5 | Ctx 42% | ${_i} ${_long}"
-_lms="${_lm%"${_long}"}${_short}"
-_lc="Ctx 42% ${_dot} ${_i} ${_long}"
-_lcs="Ctx 42% ${_dot} ${_i} ${_short}"
-_lts="Ctx 42%"$'\n'"${_i} ${_short}"
-fits_check 'длинная ветка, полная' "${_lf}" "${_lm}" NO_COLOR=1
-fits_check 'длинная ветка, средняя' "${_lm}" "${_lms}" NO_COLOR=1
-fits_check 'длинная ветка, средняя с укороченной' "${_lms}" "${_lc}" NO_COLOR=1
-fits_check 'длинная ветка, сжатая' "${_lc}" "${_lcs}" NO_COLOR=1
-fits_check 'длинная ветка, сжатая с укороченной' "${_lcs}" "${_lts}" NO_COLOR=1
-# Две строки: сначала с полной веткой, с укороченной — когда полная не помещается.
+_lm="~/w | ${_mo} | Ctx 42% | ${_i} "
+_lc="${_mo} ${_dot} Ctx 42% ${_dot} ${_i} "
+_lt="Ctx 42%"$'\n'"${_mo} ${_dot} ${_i} "
+_lo="Ctx 42%"$'\n'"${_mo}"$'\n'"${_i} "
+fits_check 'длинная ветка, полная' "u@h:~/w | ${_mo} | Context 42% | ${_i} ${_long}" "${_lm}${_long}" NO_COLOR=1
+fits_check 'длинная ветка, средняя' "${_lm}${_long}" "${_lm}$(cutb 29)" NO_COLOR=1
+fits_check 'длинная ветка, средняя, 20 знаков' "${_lm}$(cutb 20)" "${_lc}$(cutb 25)" NO_COLOR=1
+fits_check 'длинная ветка, сжатая, 20 знаков' "${_lc}$(cutb 20)" "${_lt}$(cutb 29)" NO_COLOR=1
+fits_check 'длинная ветка, две строки, 20 знаков' "${_lt}$(cutb 20)" "${_lo}${_long}" NO_COLOR=1
+fits_check 'длинная ветка на своей строке' "${_lo}${_long}" "${_lo}$(cutb 29)" NO_COLOR=1
+narrow 20 NO_COLOR=1
+out_check 'длинная ветка на своей строке, ширина 20' "${_lo}$(cutb 14)"
+# Со всеми сегментами.
 narrow_fixture "${_nrepo}"
-_ltf="${_l1} ${_dot} ${_l2}"$'\n'"cache 31m ${_dot} ${_i} ${_long}"
-_lt="${_l1} ${_dot} ${_l2}"$'\n'"cache 31m ${_dot} ${_i} ${_short}"
-fits_check 'длинная ветка, сжатая с укороченной и лимитами' \
-  "${_l1} ${_dot} ${_l2} ${_dot} cache 31m ${_dot} ${_i} ${_short}" "${_ltf}" NO_COLOR=1
-fits_check 'длинная ветка, две строки' "${_ltf}" "${_lt}" NO_COLOR=1
-fits_check 'длинная ветка, две строки с укороченной' "${_lt}" \
-  "${_l1}"$'\n'"${_l2}"$'\n'"cache 31m ${_dot} ${_i} ${_short}" NO_COLOR=1
+_lm="${_nm%main}" _lc="${_nc%main}" _lt="${_nt%main}"
+fits_check 'длинная ветка с лимитами, средняя' "${_lm}${_long}" "${_lm}$(cutb 29)" NO_COLOR=1
+fits_check 'длинная ветка с лимитами, средняя, 20 знаков' "${_lm}$(cutb 20)" "${_lc}$(cutb 25)" NO_COLOR=1
+fits_check 'длинная ветка с лимитами, сжатая, 20 знаков' "${_lc}$(cutb 20)" "${_lt}${_long}" NO_COLOR=1
+fits_check 'длинная ветка с лимитами, две строки, 20 знаков' "${_lt}$(cutb 20)" \
+  "${_l1} ${_dot} ${_l2}"$'\n'"${_mo} ${_dot} warm 31m"$'\n'"${_i} ${_long}" NO_COLOR=1
 
 # Короткий вид ветки: до 20 видимых знаков — без изменений (кроме мягких
 # переносов: они убираются всегда, векторы ниже), длиннее — 19 знаков и «…»
@@ -998,6 +1010,16 @@ branch_check 'ветка: короткое имя с эмодзи сохраня
 branch_check 'ветка: шестьдесят селекторов перед именем — имя видно' "$(rep "${_vs}" 60)main" 'main'
 branch_check 'ветка: вариационные селекторы не считаются' \
   "a"$'\357\270\217'"b"$'\357\270\217'"-234567890123456789z" "ab-2345678901234567${_e}"
+# То же, когда ветка укорачивается под свободное место, а не до 20 знаков, и всё
+# имя с селекторами короче 120 байт.
+if nbranch "$(rep "${_vs}" 30)evil-branch-name"; then
+  small_fixture "${_nrepo}"
+  narrow 20 NO_COLOR=1
+  check 'ветка: тридцать селекторов перед именем, своя строка — имя видно' "${_out##*"${_i} "}" "evil-branch-n${_e}"
+  narrow_fixture "${_nrepo}"
+else
+  printf 'ПРОПУСК: тридцать селекторов перед именем — git не создал ветку с таким именем\n'
+fi
 branch_check 'ветка: 17 видимых знаков в NFD — целиком' \
   "feat/$(rep "и${_brv}" 12)" "feat/$(rep "и${_brv}" 12)"
 branch_check 'ветка: 25 видимых знаков в NFD — 19 и многоточие' \
@@ -1070,23 +1092,23 @@ for _v in $'\357\270\217' "${_brv}" "${_ypo}"; do
   if nbranch "${_br}"; then
     # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
     fits_check "знаки без ширины в длину не входят (${_vx})" \
-      "~/w | Opus 5.5 | Ctx 42% | ${_i} ${_br}" "Ctx 42% ${_dot} ${_i} ${_br}" NO_COLOR=1
+      "~/w | ${_mo} | Ctx 42% | ${_i} ${_br}" "${_mo} ${_dot} Ctx 42% ${_dot} ${_i} ${_br}" NO_COLOR=1
   else
     printf 'ПРОПУСК: знаки без ширины в длину не входят (%s) — git не создал ветку с таким именем\n' "${_vx}"
   fi
 done
 _adj=0
 # Мягкий перенос и буква U+0370 место занимают. У ветки с мягкими переносами
-# следом пробуется её короткий вид — без них, на той же ступени.
+# следом пробуется имя без них, в той же раскладке.
 for _v in "${_shy}" "${_heta}"; do
   _br="a$(rep "${_v}" 5)b"
   _vx="$(printf '%s' "${_v}" | od -An -tx1 | tr -d ' \n')"
-  _nx="Ctx 42% ${_dot} ${_i} ${_br}"
+  _nx="${_mo} ${_dot} Ctx 42% ${_dot} ${_i} ${_br}"
   # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-  [[ "${_v}" == "${_shy}" ]] && _nx="~/w | Opus 5.5 | Ctx 42% | ${_i} ab"
+  [[ "${_v}" == "${_shy}" ]] && _nx="~/w | ${_mo} | Ctx 42% | ${_i} ab"
   if nbranch "${_br}"; then
     # shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
-    fits_check "знак с шириной в длину входит (${_vx})" "~/w | Opus 5.5 | Ctx 42% | ${_i} ${_br}" "${_nx}" NO_COLOR=1
+    fits_check "знак с шириной в длину входит (${_vx})" "~/w | ${_mo} | Ctx 42% | ${_i} ${_br}" "${_nx}" NO_COLOR=1
   else
     printf 'ПРОПУСК: знак с шириной в длину входит (%s) — git не создал ветку с таким именем\n' "${_vx}"
   fi
@@ -1099,25 +1121,167 @@ narrow_fixture "${_nrepo}"
 branch_check 'ветка: 200 байтов продолжения — не длиннее 120 байтов и многоточия' \
   "m$(rep $'\277' 200)" "m$(rep $'\277' 116)${_e}"
 
-# Кэш на ступенях после полной: без слова warm, без точки перед объёмом, срок —
-# «(5m)» — на средней (ширина 79), сжатой (60) и в двух строках (45).
+# Кэш в раскладках после полной: без слова cache, без точки перед объёмом, срок —
+# «(5m)» — в средней, сжатой и в двух строках, каждая на своей наименьшей ширине.
 # narrow_cache_check <описание> <prompt_cache JSON> <ожидаемый сегмент>
 narrow_cache_check() {
+  local _line
   narrow_fixture "${_work}" "$2"
-  narrow 79
-  check "$1: средняя" "${_out}" \
-    "${_b}~/work${_z} | Opus 5.5 | Ctx 42% | 5h 37% 2h29m | ${_y}${_l2}${_z} | $3"
-  narrow 60
-  check "$1: сжатая" "${_out}" "${_l1} ${_dot} ${_y}${_l2}${_z} ${_dot} $3"
+  _line="${_b}~/work${_z} | ${_mo} | Ctx 42% | 5h 37% 2h29m | ${_y}${_l2}${_z} | $3"
+  narrow "$(($(vlen "${_line}") + 4))"
+  check "$1: средняя" "${_out}" "${_line}"
+  _line="${_mo} ${_dot} ${_l1} ${_dot} ${_y}${_l2}${_z} ${_dot} $3"
+  narrow "$(($(vlen "${_line}") + 4))"
+  check "$1: сжатая" "${_out}" "${_line}"
   narrow 45
-  check "$1: две строки" "${_out}" "${_l1} ${_dot} ${_y}${_l2}${_z}"$'\n'"$3"
+  check "$1: две строки" "${_out}" "${_l1} ${_dot} ${_y}${_l2}${_z}"$'\n'"${_mo} ${_dot} $3"
 }
-narrow_cache_check 'узкий экран: кэш истекает — жёлтый' "$(pc 240)" "${_y}cache 4m${_z}"
-narrow_cache_check 'узкий экран: пятиминутный срок' "$(pc 200 5m)" 'cache 3m (5m)'
-narrow_cache_check 'узкий экран: пятиминутный срок истекает' "$(pc 40 5m)" "${_y}cache <1m${_z} (5m)"
-narrow_cache_check 'узкий экран: кэш остыл, объём известен' "$(pc -10 1h "${_re}")" 'cache cold 151k'
-narrow_cache_check 'узкий экран: кэш остыл, объём неизвестен' \
-  "$(pc 1860 1h ',"recache_tokens_if_cold":null')" 'cache cold'
+narrow_cache_check 'сжатие: кэш истекает — жёлтый' "$(pc 240)" "${_y}warm 4m${_z}"
+narrow_cache_check 'сжатие: пятиминутный срок' "$(pc 200 5m)" 'warm 3m (5m)'
+narrow_cache_check 'сжатие: пятиминутный срок истекает' "$(pc 40 5m)" "${_y}warm <1m${_z} (5m)"
+narrow_cache_check 'сжатие: кэш остыл, объём известен' "$(pc -10 1h "${_re}")" 'cold 151k'
+narrow_cache_check 'сжатие: кэш остыл, объём неизвестен' \
+  "$(pc 1860 1h ',"recache_tokens_if_cold":null')" 'cold'
+
+# --- вид строки, согласованный владельцем 29.12.2026: телефон, планшет, ноутбук -----
+# owner_fixture <процент контекста> <процент 5h> <процент 7d> [prompt_cache JSON] [модель] [effort]
+owner_fixture() {
+  jq -n --arg d "${_nrepo}" --argjson now "${_now}" --argjson c "$1" --argjson h "$2" --argjson w "$3" \
+    --argjson pc "${4:-$(pc 2700 1h "${_re}")}" --arg m "${5:-Opus 5.6}" --arg e "${6:-high}" '{
+      model: {display_name: $m}, effort: {level: $e}, workspace: {current_dir: $d},
+      context_window: {used_percentage: $c},
+      rate_limits: {
+        five_hour: {used_percentage: $h, resets_at: ($now + 8940)},
+        seven_day: {used_percentage: $w, resets_at: ($now + 300000)}
+      },
+      prompt_cache: $pc
+    }' >"${_fx}"
+}
+_br='fix/multi-phone-172'
+nbranch "${_br}"
+check 'тестовая ветка владельца создана' "$?" 0
+_cold="$(pc -10 1h "${_re}")"
+_o1="Ctx 57% ${_dot} 5h 34% 2h29m ${_dot} 7d 41%"
+_om="Opus 5.6 ${_sep} high"
+_who2=(USER=longusername HOSTNAME=workstation)
+owner_fixture 57 34 41
+# shellcheck disable=SC2088 # «~» — текст строки статуса, а не путь
+_omid="~/w | ${_om} | Ctx 57% | 5h 34% 2h29m | 7d 41% | warm 45m | ${_i} ${_br}"
+for _v in 100 133; do
+  narrow "${_v}" NO_COLOR=1 "${_who2[@]}"
+  out_check "ширина ${_v}: одна строка, ветка целиком" "${_omid}"
+done
+narrow 80 NO_COLOR=1 "${_who2[@]}"
+out_check 'ширина 80: две строки, ветка целиком' "${_o1}"$'\n'"${_om} ${_dot} warm 45m ${_dot} ${_i} ${_br}"
+narrow 189 NO_COLOR=1 "${_who2[@]}"
+out_check 'ширина 189: полная' \
+  "longusername@workstation:~/w | ${_om} | Context 57% | 5h 34% (resets in 2h29m) | 7d 41% | cache warm 45m | ${_i} ${_br}"
+narrow 37 NO_COLOR=1
+out_check 'ширина 37: лимиты, модель и кэш, ветка' "${_o1}"$'\n'"${_om} ${_dot} warm 45m"$'\n'"${_i} ${_br}"
+owner_fixture 57 34 41 "${_cold}"
+narrow 37 NO_COLOR=1
+out_check 'ширина 37, кэш остыл' "${_o1}"$'\n'"${_om} ${_dot} cold 151k"$'\n'"${_i} ${_br}"
+# Темп у 5h: сжата только строка лимитов — и без цветов, и с ними.
+owner_fixture 83 87 41 "${_cold}" 'Opus 5.6' xhigh
+narrow 37 NO_COLOR=1
+out_check 'ширина 37, темп: сжата одна строка' \
+  "Ctx 83%${_dot}5h 87% 1.7${_x} 2h29m${_dot}7d 41%"$'\n'"Opus 5.6 ${_sep} xhigh ${_dot} cold 151k"$'\n'"${_i} ${_br}"
+narrow 37
+out_check 'ширина 37, темп: сжата одна строка, с цветами' \
+  "${_r}Ctx 83%${_z}${_dot}${_r}5h 87% 1.7${_x}${_z} 2h29m${_dot}7d 41%"$'\n'"Opus 5.6 ${_sep} xhigh ${_dot} cold 151k"$'\n'"${_i} ${_br}"
+# Темп у обоих окон: неделя уходит к модели, строк по-прежнему три.
+owner_fixture 83 87 96
+_o5="Ctx 83% ${_dot} 5h 87% 1.7${_x} 2h29m"
+narrow 37 NO_COLOR=1
+out_check 'ширина 37, темп у обоих окон' \
+  "${_o5}"$'\n'"7d 96% 1.9${_x} ${_dot} ${_om}"$'\n'"warm 45m ${_dot} ${_i} ${_br}"
+narrow 32 NO_COLOR=1
+out_check 'ширина 32, темп у обоих окон: сжаты две строки' \
+  "${_o5}"$'\n'"7d 96% 1.9${_x}${_dot}${_om}"$'\n'"warm 45m${_dot}${_i} fix/multi-phone-${_e}"
+narrow 30
+out_check 'ширина 30, темп у обоих окон: пробелы убраны и внутри, с цветами' \
+  "${_r}Ctx 83%${_z}${_dot}${_r}5h 87% 1.7${_x}${_z} 2h29m"$'\n'"${_r}7d 96%1.9${_x}${_z}${_dot}Opus 5.6${_sep}high"$'\n'"warm 45m${_dot}${_i} fix/multi-phon${_e}"
+# Модель не помещается рядом с кэшем — своя строка, кэш рядом с веткой; ветка там
+# укорачивается не короче 12 знаков.
+_lmod='Claude Opus 5.6 Preview'
+owner_fixture 57 34 41 '' "${_lmod}" xhigh
+_o4="${_o1}"$'\n'"${_lmod} ${_sep} xhigh"$'\n'"warm 45m ${_dot} ${_i} "
+narrow 37 NO_COLOR=1
+out_check 'длинная модель: своя строка' "${_o4}${_br}"
+narrow 35 NO_COLOR=1
+out_check 'длинная модель: своя строка, ветка укорочена' "${_o4}fix/multi-phone-1${_e}"
+owner_fixture 83 87 41 '' "${_lmod}" xhigh
+narrow 37 NO_COLOR=1
+out_check 'длинная модель и темп: сжаты только лимиты' \
+  "Ctx 83%${_dot}5h 87% 1.7${_x} 2h29m${_dot}7d 41%"$'\n'"${_lmod} ${_sep} xhigh"$'\n'"warm 45m ${_dot} ${_i} ${_br}"
+# Уточнение модели в скобках: в одной и двух строках есть, в трёх — нет.
+owner_fixture 57 34 41 '' 'Opus 5.6 (1M context)'
+_op="Opus 5.6 (1M context) ${_sep} high"
+narrow 133 NO_COLOR=1 "${_who2[@]}"
+out_check 'модель со скобками, средняя' "${_omid/"${_om}"/"${_op}"}"
+narrow 80 NO_COLOR=1
+out_check 'модель со скобками, две строки' "${_o1}"$'\n'"${_op} ${_dot} warm 45m ${_dot} ${_i} ${_br}"
+narrow 37 NO_COLOR=1
+out_check 'модель со скобками, три строки — без скобок' "${_o1}"$'\n'"${_om} ${_dot} warm 45m"$'\n'"${_i} ${_br}"
+# Сжатие не зависит от цветов и в сегменте кэша с жёлтым остатком и сроком.
+owner_fixture 83 87 96 "$(pc 40 5m)"
+narrow 20 NO_COLOR=1
+_plain="${_out}"
+narrow 20
+_o="${_out//$'\033['[0-9][0-9]m/}"
+check 'ширина 20: с цветами текст тот же' "${_o//$'\033['[0-9][0-9]';'[0-9][0-9]m/}" "${_plain}"
+check 'ширина 20: кэш со сроком' "${_plain##*$'\n'}" "warm <1m (5m)${_dot}${_i} ${_br}"
+
+# То же, когда в строку поместилось бы и название со скобками.
+owner_fixture 83 87 96 '' 'M (1M)'
+narrow 37 NO_COLOR=1
+out_check 'короткая модель со скобками, неделя у модели — без скобок' \
+  "${_o5}"$'\n'"7d 96% 1.9${_x} ${_dot} M ${_sep} high"$'\n'"warm 45m ${_dot} ${_i} ${_br}"
+# Ветка на своей строке укорачивается, а не переезжает к кэшу.
+nbranch 'chore/import-from-production-server-2026'
+check 'тестовая ветка 40 знаков создана' "$?" 0
+jq -n --arg d "${_nrepo}" --argjson pc "$(pc 2700 1h "${_re}")" \
+  '{model:{display_name:"Opus 5.6"},effort:{level:"high"},workspace:{current_dir:$d},prompt_cache:$pc}' >"${_fx}"
+narrow 30 NO_COLOR=1
+out_check 'ветка на своей строке укорочена под её длину' \
+  "${_om} ${_dot} warm 45m"$'\n'"${_i} chore/import-from-produ${_e}"
+nbranch "${_br}"
+
+# Значок ветки убран (вариант 2 шага 4 скилла): место под него не занимается.
+_tpl_icon="${_tpl}"
+_tpl="${_root}/noicon.sh"
+while IFS= read -r _line || [[ -n "${_line}" ]]; do
+  [[ "${_line}" == branch_icon=* ]] && _line='branch_icon=""'
+  printf '%s\n' "${_line}"
+done <"${_tpl_icon}" >"${_tpl}"
+owner_fixture 57 34 41
+narrow 28 NO_COLOR=1
+check 'без значка: ветка рядом с кэшем' "${_out##*$'\n'}" "warm 45m${_dot}fix/multi-phon${_e}"
+small_fixture "${_nrepo}"
+fits_check 'без значка: ветка на своей строке' "Ctx 42%"$'\n'"${_mo}"$'\n'"${_br}" \
+  "Ctx 42%"$'\n'"${_mo}"$'\n'"fix/multi-phone-1${_e}" NO_COLOR=1
+_tpl="${_tpl_icon}"
+
+# Свойства на всех ширинах от 32: ни одна строка не шире экрана, строк не больше
+# трёх, модель, effort, кэш и начало ветки видны.
+# sweep <описание> <слово кэша> <ширина>…
+sweep() {
+  local _d1="$1" _cw="$2" _bad="" _c _flat
+  shift 2
+  for _c in "$@"; do
+    narrow "${_c}" NO_COLOR=1
+    _flat="${_out//[!$'\n']/}"
+    (($(vlen "${_out}") <= _c - 4 && ${#_flat} <= 2)) || _bad+=" ${_c}(ширина, строки)"
+    [[ "${_out}" == *'Opus 5.6'*"${_sep}"*xhigh* ]] || _bad+=" ${_c}(модель)"
+    [[ "${_out}" == *"${_cw}"* && "${_out}" == *"${_i} fix/mu"* ]] || _bad+=" ${_c}(кэш, ветка)"
+  done
+  check "все ширины: ${_d1}" "${_bad}" ''
+}
+_ws=(32 33 34 35 36 37 38 39 40 41 42 44 46 48 50 53 56 60 65 70 75 79 80 85 90 95 100 105 110 120 133 150)
+owner_fixture 57 34 41 '' 'Opus 5.6' xhigh
+sweep 'обычный расход' 'warm 45m' "${_ws[@]}"
+owner_fixture 100 87 96 "${_cold}" 'Opus 5.6 (1M context)' xhigh
+sweep 'темп у обоих окон, кэш остыл' 'cold' "${_ws[@]}"
 
 # Данных мало: пустая строка вывода не печатается; показать нечего — название модели.
 nbranch main
@@ -1125,24 +1289,24 @@ check 'тестовая ветка main' "$?" 0
 jq -n --arg d "${_nrepo}" --argjson pc "$(pc -10 1h "${_re}")" \
   '{model:{display_name:"Opus 5.5"},workspace:{current_dir:$d},prompt_cache:$pc}' >"${_fx}"
 narrow 20 NO_COLOR=1
-out_check 'без контекста и лимитов: одна строка' "cache cold 151k ${_dot} ${_i} main"
+out_check 'без контекста и лимитов: две строки' "Opus 5.5"$'\n'"cold 151k${_dot}${_i} main"
 jq -n --arg d "${_work}" '{model:{display_name:"Opus 5.5 (1M context)"},workspace:{current_dir:$d}}' >"${_fx}"
 narrow 20
-out_check 'показать нечего: название модели' 'Opus 5.5 (1M context)'
+out_check 'показать нечего: название модели' 'Opus 5.5'
 jq -n --arg d "${_work}" '{model:{display_name:"Opus 5.5 (1M context)"},workspace:{current_dir:$d},context_window:{used_percentage:42}}' >"${_fx}"
 narrow 20
-check 'только контекст на самой узкой: одна строка' "${_out}" 'Ctx 42%'
+check 'только контекст на самой узкой: две строки' "${_out}" $'Ctx 42%\nOpus 5.5'
 # Вывод не кончается переводом строки, когда последняя строка пуста (нет ни
 # кэша, ни ветки). $(…) в run его срезает, поэтому вывод берётся с замком «.»
 # в конце — тем же окружением, что дают narrow и run.
 narrow_fixture "${_work}" '{"caching_observed":false}'
-for _v in 45 20; do
+for _v in 36 20; do
   _o="$(env -i "PATH=${_root}/ok" "HOME=${_root}" "GIT_CEILING_DIRECTORIES=${_root}" "STATUSLINE_NOW=${_now}" \
     USER=u HOSTNAME=h NO_COLOR=1 "COLUMNS=${_v}" bash "${_tpl}" <"${_fx}" && printf .)"
-  if [[ "${_v}" == 45 ]]; then
-    check 'сжатая без кэша и ветки: без перевода строки в конце' "${_o}" "${_l1} ${_dot} ${_l2}."
+  if [[ "${_v}" == 36 ]]; then
+    check 'три строки без ветки: без перевода строки в конце' "${_o}" "Ctx 42%${_dot}5h 37% 2h29m${_dot}${_l2}"$'\n'"${_mo}."
   else
-    check 'три строки без третьей: без перевода строки в конце' "${_o}" "${_l1}"$'\n'"${_l2}."
+    check 'последняя раскладка без третьей строки: без перевода строки в конце' "${_o}" "${_n20%$'\n'*}."
   fi
 done
 # Папка показывается пустой (из одних невидимых знаков): средняя строка начинается
