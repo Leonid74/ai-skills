@@ -32,7 +32,8 @@ ai-skills/
         └── hooks/
             ├── hooks.json       ← регистрация PreToolUse/PostToolUse/PostToolUseFailure/SessionStart/Notification/Stop
             ├── guard-bash.sh    ← PreToolUse: блокирует деструктивные Bash-команды + секреты
-            ├── notify-sound.sh  ← Notification/Stop: звуковое уведомление
+            ├── notify-sound.sh  ← Notification/Stop: звуковое уведомление (звонок терминала — в панель из `TMUX_PANE`;
+            │                       тест — tests/test-notify-sound.sh)
             └── post-compact-reminder.sh ← SessionStart(compact; startup|clear): напоминание после компакции,
                                             активные задачи списка «СТАРТ» при старте сессии, предупреждение
                                             о формате файлов состояния (список «СТАРТ», счётчик вопросов, строка
@@ -72,13 +73,15 @@ claude plugin validate ./plugins/dev-toolkit              # plugin.json + ком
 ```
 
 Для bash-хуков (`plugins/dev-toolkit/hooks/*.sh`) дополнительно гонять `shellcheck` и
-тест-векторы хуков (guard-bash, post-compact-reminder):
+тест-векторы хуков (guard-bash, post-compact-reminder, notify-sound):
 
 ```bash
 shellcheck -S style -o all plugins/dev-toolkit/hooks/guard-bash.sh plugins/dev-toolkit/hooks/post-compact-reminder.sh
 bash plugins/dev-toolkit/hooks/tests/test-guard-bash.sh
 bash plugins/dev-toolkit/hooks/tests/test-post-compact-reminder.sh
 bash plugins/dev-toolkit/hooks/tests/test-session-start-tasks.sh   # активные задачи, формат файлов состояния, стопка HANDOFF, файлы вопросов и строка «СТАРТ» в MEMORY.md (раздел 15л — и под gawk/mawk/busybox awk), метка времени из будущего и Write поверх HANDOFF (раздел 15м; поддельные часы — BASH_ENV), переход блока HANDOFF через порог размера (раздел 15н — и под gawk/mawk/busybox awk); мутации — POST_COMPACT_HOOK=<копия>
+shellcheck plugins/dev-toolkit/hooks/notify-sound.sh && shellcheck -S style -o all plugins/dev-toolkit/hooks/tests/test-notify-sound.sh
+bash plugins/dev-toolkit/hooks/tests/test-notify-sound.sh   # куда уходит звонок: заглушка tmux и псевдотерминалы (python3); мутации — NOTIFY_SOUND_HOOK=<копия>
 ```
 
 Для workflow-скрипта (`plugins/dev-toolkit/workflows/review-code.js`) — стенд-заглушка; `node --check`

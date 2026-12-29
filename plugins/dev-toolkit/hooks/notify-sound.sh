@@ -72,8 +72,18 @@ bell() {
   # Хук запускается без tty (Claude Code перехватывает stdout/stderr),
   # поэтому пишем BEL напрямую в tty tmux-панели — туда байт доходит
   # даже через SSH. Если tmux недоступен — пробуем /dev/tty, затем stderr.
-  local tty_target
-  tty_target=$(tmux display-message -p '#{pane_tty}' 2>/dev/null)
+  # Панель — своя, из TMUX_PANE: без -t tmux отвечает о текущей, то есть об
+  # окне на экране, и метка звонка у окна этого Claude не появляется.
+  # Своей панели уже нет — берём текущую, чтобы звонок не пропал. Судим по
+  # терминалу, а не по коду: на несуществующую панель tmux отвечает пустой
+  # строкой с кодом 0.
+  local tty_target=""
+  if [[ "${TMUX_PANE:-}" =~ ^%[0-9]+$ ]]; then
+    tty_target=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}' 2>/dev/null)
+  fi
+  if [ ! -c "$tty_target" ]; then
+    tty_target=$(tmux display-message -p '#{pane_tty}' 2>/dev/null)
+  fi
 
   local i=0
   while [ "$i" -lt "$n" ]; do
