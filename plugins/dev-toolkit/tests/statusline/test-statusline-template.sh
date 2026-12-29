@@ -1305,6 +1305,12 @@ plan_check 'название из одних скобок остаётся' 37 "
 owner_fixture 57 34 41 '' "${_lmod}" xhigh
 plan_check 'длинная модель: effort виден' 34 \
   "${_o1t}" "${_lmod}${_sep}xhigh" "warm 45m${_dot}${_i} ${_br}"
+owner_fixture 57 34 41 '' "${_lmod} (1M context)" xhigh
+plan_check 'длинная модель со скобками: effort виден' 34 \
+  "${_o1t}" "${_lmod}${_sep}xhigh" "warm 45m${_dot}${_i} ${_br}"
+owner_fixture 57 34 41 "${_tier}" "${_lmod}" high
+plan_check 'длинная модель, порог 12: 12 знаков — годится' 32 \
+  "${_o1t}" "${_lmod}${_sep}high" "${_wt}${_dot}${_i} fix/multi-p${_e}"
 # Порог 12 действует и там: 10 знаков — последняя раскладка.
 owner_fixture 57 34 41 "${_tier}" 'Claude Opus 5.6 Pre' xhigh
 plan_check 'длинная модель, порог 12: последняя раскладка' 30 \
@@ -1314,6 +1320,8 @@ nbranch 'chore/import-from-production-server-2026'
 owner_fixture 83 87 96 '' 'Opus 5.6' xhigh
 plan_check 'неделя у модели, длинная ветка: 20 знаков без сжатия' 37 \
   "${_o5}" "7d 96% 1.9${_x} ${_dot} Opus 5.6 ${_sep} xhigh" "warm 45m ${_dot} ${_i} chore/import-from-p${_e}"
+plan_check 'неделя у модели, длинная ветка: 19 знаков — сжатие' 36 \
+  "${_o5}" "7d 96% 1.9${_x} ${_dot} Opus 5.6 ${_sep} xhigh" "warm 45m${_dot}${_i} chore/import-from-pr${_e}"
 # Очистка при укорачивании не сошлась (восемь слоёв половинок селектора) — «…», а не
 # пустое имя.
 if nbranch "$(rep $'\357' 8)$(rep $'\270\217' 8)main-branch-long-name-here-0123456789"; then
